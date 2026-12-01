@@ -1,0 +1,7 @@
+Manifest.toml
+*.cov
+*.mem
+*.jl.*.cov
+.DS_Store
+
+agents/
