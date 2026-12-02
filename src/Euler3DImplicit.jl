@@ -6,14 +6,17 @@ and Enzyme.jl automatic differentiation readiness.
 """
 module Euler3DImplicit
 
+using Enzyme: Enzyme, EnzymeRules, Const, Duplicated, BatchDuplicated, Forward
 using HDF5: HDF5, attrs, h5open, read_attribute
 using InteractiveUtils: subtypes
-using LinearAlgebra: UpperTriangular, cross, dot, norm, normalize, qr
+using Krylov: Krylov
+using LinearAlgebra: LinearAlgebra, I, UpperTriangular, axpby!, axpy!, cross, dot, ldiv!,
+                     mul!, norm, normalize, qr, rmul!
 using Metis: Metis
 using MPI: MPI
 using NearestNeighbors: KDTree, nn
 using SparseArrays: SparseMatrixCSC, nzrange, rowvals, sparse
-using StaticArrays: SVector
+using StaticArrays: SMatrix, SVector
 using SymRCM: symrcm
 using WriteVTK: MeshCell, VTKCellTypes, vtk_grid
 using YAML: YAML
@@ -39,7 +42,7 @@ include("mesh/partition/distribute.jl")
 include("physics/eos.jl")
 include("physics/nondim.jl")
 include("physics/riemann/hllc.jl")
-include("physics/bc/patch_data.jl")
+include("physics/bc/boundary_patch.jl")
 include("physics/bc/dispatch.jl")
 include("physics/bc/slip_wall.jl")
 include("physics/bc/inlet.jl")
@@ -51,6 +54,15 @@ include("discretization/limiters/interface.jl")
 include("discretization/limiters/nishikawa_r3.jl")
 include("discretization/limiters/venkatakrishnan.jl")
 include("discretization/residual.jl")
+include("nonlinear_solver/cfl.jl")
+include("parallel/enzyme_rules.jl")
+include("linear_solver/block_csr.jl")
+include("linear_solver/jacobian_1st.jl")
+include("linear_solver/jacobian_1st_bc.jl")
+include("linear_solver/preconditioners/block_ilu0.jl")
+include("linear_solver/mpi_vector.jl")
+include("linear_solver/jvp_operator.jl")
+include("linear_solver/backends/krylov_gmres.jl")
 include("utils/numerics/ks_smooth.jl")
 
 # Abstract extension interfaces
@@ -191,6 +203,20 @@ export GasProperties,
        compute_residual_1st!,
        compute_residual_2nd!,
        compute_residual!,
+       compute_local_timestep!,
+       BlockCSRMatrix,
+       BlockILU0Preconditioner,
+       MPIVector,
+       JFNKLinearOperator,
+       LinearSolveResult,
+       build_block_csr_pattern,
+       zero_blocks!,
+       block_matvec!,
+       assemble_jacobian_1st!,
+       factorize!,
+       compute_jvp!,
+       compute_forcing_term,
+       solve_linear_system!,
        ks_max,
        ks_min
 

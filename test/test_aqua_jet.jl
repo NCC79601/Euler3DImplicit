@@ -1,7 +1,7 @@
 using Test
 using Aqua
 using JET
-using Euler3DImplicit: SVector
+using Euler3DImplicit: SMatrix, SVector, ldiv!
 
 @testset "Package Hygiene & Static Analysis (Aqua & JET)" begin
     @testset "Aqua.test_all" begin
@@ -57,5 +57,21 @@ using Euler3DImplicit: SVector
             InletBC("in", String[], 1.0, 1.0, "normal_to_patch"),
             gas
         )
+
+        # Sprint 4 hot kernels: BlockCSR matvec, Block ILU(0) solve & forcing term
+        M_tiny = build_block_csr_pattern(topo, topo.n_nodes)
+        eye5 = SMatrix{5, 5, Float64, 25}(
+            1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1)
+        for i in 1:M_tiny.n_blocks
+            M_tiny.blocks[M_tiny.diag_ptr[i]] = 2.0 * eye5
+        end
+        ilu_tiny = BlockILU0Preconditioner(M_tiny)
+        factorize!(ilu_tiny, M_tiny)
+        v_tiny = ones(Float64, 5 * M_tiny.n_blocks)
+        z_tiny = similar(v_tiny)
+        JET.@test_opt block_matvec!(z_tiny, M_tiny, v_tiny)
+        JET.@test_opt factorize!(ilu_tiny, M_tiny)
+        JET.@test_opt ldiv!(z_tiny, ilu_tiny, v_tiny)
+        JET.@test_opt compute_forcing_term(EisenstatWalkerCriterion(0.5, 0.9, 0.9, 2.0), 1.0, 2.0, 0.5)
     end
 end

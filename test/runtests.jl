@@ -11,5 +11,6 @@ using Euler3DImplicit
     include("test_partition.jl")
     include("test_physics.jl")
     include("test_discretization.jl")
+    include("test_linear_solver.jl")
     include("test_mpi.jl")
 end

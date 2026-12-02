@@ -5,6 +5,7 @@ using Euler3DImplicit: MPI
     proj_dir = normpath(joinpath(@__DIR__, ".."))
     dist_worker = joinpath(@__DIR__, "mpi_distribute_worker.jl")
     res_worker = joinpath(@__DIR__, "mpi_residual_worker.jl")
+    lin_worker = joinpath(@__DIR__, "mpi_linear_worker.jl")
     julia_exe = Base.julia_cmd()
     mpi_cmd = MPI.mpiexec()
 
@@ -17,6 +18,11 @@ using Euler3DImplicit: MPI
 
     @testset "MPI 4-Rank vs 1-Rank Residual Equivalence" begin
         proc = run(`$mpi_cmd -n 4 $julia_exe --project=$proj_dir $res_worker`)
+        @test success(proc)
+    end
+
+    @testset "MPI 4-Rank vs 1-Rank Enzyme JVP & GMRES Equivalence" begin
+        proc = run(`$mpi_cmd -n 4 $julia_exe --project=$proj_dir $lin_worker`)
         @test success(proc)
     end
 end
