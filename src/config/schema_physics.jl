@@ -27,9 +27,66 @@ function from_config(::Type{IdealAir}, dict::AbstractDict)
 end
 
 """
+    ReferenceStateConfig
+
+Reference scaling configuration for nondimensionalization (`"auto"` or `"manual"`).
+"""
+struct ReferenceStateConfig
+    method::String
+    pressure::Union{Nothing, Float64}
+    temperature::Union{Nothing, Float64}
+    length::Union{Nothing, Float64}
+end
+
+function ReferenceStateConfig(dict::AbstractDict)
+    method = lowercase(strip(String(get(dict, "method", "auto"))))
+    p = haskey(dict, "pressure") && dict["pressure"] !== nothing ?
+        parse_float(dict["pressure"], "physics.reference_state.pressure") : nothing
+    T = haskey(dict, "temperature") && dict["temperature"] !== nothing ?
+        parse_float(dict["temperature"], "physics.reference_state.temperature") : nothing
+    L = haskey(dict, "length") && dict["length"] !== nothing ?
+        parse_float(dict["length"], "physics.reference_state.length") : nothing
+    return ReferenceStateConfig(method, p, T, L)
+end
+
+ReferenceStateConfig() = ReferenceStateConfig("auto", nothing, nothing, nothing)
+
+"""
+    WLSQGradientConfig <: AbstractGradientConfig
+
+Weighted/unweighted least-squares gradient reconstruction configuration (`solver = "qr"`).
+"""
+struct WLSQGradientConfig <: AbstractGradientConfig
+    weighted::Bool
+    weight_power::Float64
+    solver::String
+end
+
+config_name(::Type{WLSQGradientConfig}) = "wlsq"
+
+function from_config(::Type{WLSQGradientConfig}, dict::AbstractDict)
+    weighted = Bool(get(dict, "weighted", true))
+    default_p = weighted ? 1.0 : 0.0
+    p = haskey(dict, "weight_power") && dict["weight_power"] !== nothing ?
+        parse_float(dict["weight_power"], "physics.gradient.weight_power") : default_p
+    solver = lowercase(strip(String(get(dict, "solver", "qr"))))
+    return WLSQGradientConfig(weighted, p, solver)
+end
+
+"""
+    HLLCFlux <: AbstractFlux
+
+HLLC approximate Riemann solver configuration.
+"""
+struct HLLCFlux <: AbstractFlux end
+
+config_name(::Type{HLLCFlux}) = "HLLC"
+from_config(::Type{HLLCFlux}, ::AbstractDict) = HLLCFlux()
+
+"""
     NishikawaR3Limiter <: AbstractLimiter
 
-Smooth cubic Nishikawa R3 limiter for unstructured finite-volume reconstruction.
+Smooth cubic Nishikawa R3 limiter (Nishikawa 2022, Eq. 5.5-5.7, `p = 3`).
 """
 struct NishikawaR3Limiter <: AbstractLimiter
     K::Float64
@@ -42,8 +99,28 @@ function from_config(::Type{NishikawaR3Limiter}, dict::AbstractDict)
     K = haskey(dict, "K") && dict["K"] !== nothing ? parse_float(dict["K"], "limiter.K") :
         1.0
     ϵ_floor = haskey(dict, "epsilon_floor") && dict["epsilon_floor"] !== nothing ?
-              parse_float(dict["epsilon_floor"], "limiter.epsilon_floor") : 1.0e-12
+              parse_float(dict["epsilon_floor"], "limiter.epsilon_floor") : 1.0e-30
     return NishikawaR3Limiter(K, ϵ_floor)
+end
+
+"""
+    VenkatakrishnanLimiter <: AbstractLimiter
+
+Classic smooth Venkatakrishnan limiter for comparison against `NishikawaR3Limiter`.
+"""
+struct VenkatakrishnanLimiter <: AbstractLimiter
+    K::Float64
+    ϵ_floor::Float64
+end
+
+config_name(::Type{VenkatakrishnanLimiter}) = "Venkatakrishnan"
+
+function from_config(::Type{VenkatakrishnanLimiter}, dict::AbstractDict)
+    K = haskey(dict, "K") && dict["K"] !== nothing ? parse_float(dict["K"], "limiter.K") :
+        1.0
+    ϵ_floor = haskey(dict, "epsilon_floor") && dict["epsilon_floor"] !== nothing ?
+              parse_float(dict["epsilon_floor"], "limiter.epsilon_floor") : 1.0e-30
+    return VenkatakrishnanLimiter(K, ϵ_floor)
 end
 
 """
@@ -55,147 +132,6 @@ struct NoLimiter <: AbstractLimiter end
 
 config_name(::Type{NoLimiter}) = "none"
 from_config(::Type{NoLimiter}, ::AbstractDict) = NoLimiter()
-
-"""
-    InletBC <: AbstractBoundaryCondition
-
-Total-pressure / total-temperature inflow boundary condition.
-"""
-struct InletBC <: AbstractBoundaryCondition
-    name::String
-    patch_names::Vector{String}
-    total_pressure::Float64
-    total_temperature::Float64
-    direction_method::String
-    direction_vector::Union{Nothing, SVector{3, Float64}}
-end
-
-config_name(::Type{InletBC}) = "inlet"
-
-function from_config(
-        ::Type{InletBC},
-        dict::AbstractDict;
-        name::AbstractString = "inlet",
-        patch_names::Vector{String} = String[]
-)
-    ctx = "boundary_conditions[$name]"
-    props = get(dict, "properties", dict)
-    props = props === nothing ? Dict{String, Any}() : props
-    p0 = parse_float(
-        require_key(props, "total_pressure", "$ctx.properties"),
-        "$ctx.total_pressure"
-    )
-    T0 = parse_float(
-        require_key(props, "total_temperature", "$ctx.properties"),
-        "$ctx.total_temperature"
-    )
-
-    vel_dir = get(props, "velocity_direction", nothing)
-    dir_method = "normal_to_patch"
-    dir_vec = nothing
-    if vel_dir isa AbstractDict
-        m = get(vel_dir, "method", nothing)
-        if m !== nothing
-            dir_method = String(m)
-        end
-        if haskey(vel_dir, "vector") && vel_dir["vector"] !== nothing
-            dir_vec = parse_vec3(vel_dir["vector"], "$ctx.velocity_direction.vector")
-        end
-    end
-    return InletBC(String(name), patch_names, p0, T0, dir_method, dir_vec)
-end
-
-"""
-    OutletBC <: AbstractBoundaryCondition
-
-Static-pressure outflow boundary condition with backflow total temperature fallback.
-"""
-struct OutletBC <: AbstractBoundaryCondition
-    name::String
-    patch_names::Vector{String}
-    static_pressure::Float64
-    backflow_temperature::Float64
-end
-
-config_name(::Type{OutletBC}) = "outlet"
-
-function from_config(
-        ::Type{OutletBC},
-        dict::AbstractDict;
-        name::AbstractString = "outlet",
-        patch_names::Vector{String} = String[]
-)
-    ctx = "boundary_conditions[$name]"
-    props = get(dict, "properties", dict)
-    props = props === nothing ? Dict{String, Any}() : props
-    p_static = parse_float(
-        require_key(props, "static_pressure", "$ctx.properties"),
-        "$ctx.static_pressure"
-    )
-    T_back = if haskey(props, "backflow_temperature") &&
-                props["backflow_temperature"] !== nothing
-        parse_float(props["backflow_temperature"], "$ctx.backflow_temperature")
-    else
-        300.0
-    end
-    return OutletBC(String(name), patch_names, p_static, T_back)
-end
-
-"""
-    SlipWallBC <: AbstractBoundaryCondition
-
-Inviscid no-penetration slip-wall boundary condition.
-"""
-struct SlipWallBC <: AbstractBoundaryCondition
-    name::String
-    patch_names::Vector{String}
-end
-
-config_name(::Type{SlipWallBC}) = "slip_wall"
-
-function from_config(
-        ::Type{SlipWallBC},
-        ::AbstractDict;
-        name::AbstractString = "slip_wall",
-        patch_names::Vector{String} = String[]
-)
-    return SlipWallBC(String(name), patch_names)
-end
-
-"""
-    FarfieldBC <: AbstractBoundaryCondition
-
-Characteristic far-field boundary condition based on Riemann invariants.
-"""
-struct FarfieldBC <: AbstractBoundaryCondition
-    name::String
-    patch_names::Vector{String}
-    mach::Float64
-    pressure::Float64
-    temperature::Float64
-    direction::SVector{3, Float64}
-end
-
-config_name(::Type{FarfieldBC}) = "farfield"
-
-function from_config(
-        ::Type{FarfieldBC},
-        dict::AbstractDict;
-        name::AbstractString = "farfield",
-        patch_names::Vector{String} = String[]
-)
-    ctx = "boundary_conditions[$name]"
-    props = get(dict, "properties", dict)
-    props = props === nothing ? Dict{String, Any}() : props
-    mach = parse_float(require_key(props, "mach", "$ctx.properties"), "$ctx.mach")
-    p = parse_float(require_key(props, "pressure", "$ctx.properties"), "$ctx.pressure")
-    T = parse_float(
-        require_key(props, "temperature", "$ctx.properties"),
-        "$ctx.temperature"
-    )
-    dir = parse_vec3(require_key(props, "direction", "$ctx.properties"), "$ctx.direction")
-    return FarfieldBC(String(name), patch_names, mach, p, T, dir)
-end
 
 """
     UniformIC <: AbstractInitialCondition
@@ -231,17 +167,22 @@ end
 """
     PhysicsConfig
 
-Physical models, discretization order, limiter, boundary conditions, and initial condition.
+Physical models, reference scales, gradient/flux schemes, limiter, BCs, and ICs.
 """
 struct PhysicsConfig{
     E <: AbstractEquationModel,
     F <: AbstractFluidModel,
+    G <: AbstractGradientConfig,
+    FL <: AbstractFlux,
     L <: AbstractLimiter,
     IC <: AbstractInitialCondition
 }
     equation::E
     fluid::F
+    reference_state::ReferenceStateConfig
     accuracy_order::Int
+    gradient::G
+    flux::FL
     limiter::L
     boundary_conditions::Vector{AbstractBoundaryCondition}
     initial_conditions::IC
@@ -266,7 +207,37 @@ function PhysicsConfig(dict::AbstractDict)
         throw(ConfigError("`physics.fluid` must be a string or mapping."))
     end
 
+    raw_ref = get(dict, "reference_state", nothing)
+    ref_cfg = raw_ref === nothing ? ReferenceStateConfig() : ReferenceStateConfig(raw_ref)
+
     order = parse_int(get(dict, "accuracy_order", 2), "physics.accuracy_order")
+
+    raw_grad = get(dict, "gradient", nothing)
+    gradient = if raw_grad === nothing
+        WLSQGradientConfig(true, 1.0, "qr")
+    elseif raw_grad isa AbstractDict
+        gtype = String(get(raw_grad, "type", "wlsq"))
+        parse_component(
+            AbstractGradientConfig,
+            gtype,
+            raw_grad;
+            field = "physics.gradient.type"
+        )
+    else
+        throw(ConfigError("`physics.gradient` must be a mapping."))
+    end
+
+    raw_flux = get(dict, "flux", nothing)
+    flux = if raw_flux === nothing
+        HLLCFlux()
+    elseif raw_flux isa AbstractString
+        parse_component(AbstractFlux, raw_flux, nothing; field = "physics.flux")
+    elseif raw_flux isa AbstractDict
+        fltype = String(require_key(raw_flux, "type", "physics.flux"))
+        parse_component(AbstractFlux, fltype, raw_flux; field = "physics.flux.type")
+    else
+        throw(ConfigError("`physics.flux` must be a string or mapping."))
+    end
 
     raw_lim = get(dict, "limiter", nothing)
     limiter = if raw_lim === nothing
@@ -311,5 +282,5 @@ function PhysicsConfig(dict::AbstractDict)
         field = "physics.initial_conditions.method"
     )
 
-    return PhysicsConfig(equation, fluid, order, limiter, bcs, ic)
+    return PhysicsConfig(equation, fluid, ref_cfg, order, gradient, flux, limiter, bcs, ic)
 end

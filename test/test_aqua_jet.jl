@@ -1,13 +1,14 @@
 using Test
 using Aqua
 using JET
+using Euler3DImplicit: SVector
 
 @testset "Package Hygiene & Static Analysis (Aqua & JET)" begin
     @testset "Aqua.test_all" begin
         Aqua.test_all(Euler3DImplicit; ambiguities = false)
     end
 
-    @testset "JET Type Stability on Mesh & Geometry Hot Accessors" begin
+    @testset "JET Type Stability on Mesh & Discretization Hot Kernels" begin
         coords = [0.0 1.0 0.0 0.0; 0.0 0.0 1.0 0.0; 0.0 0.0 0.0 1.0]
         patch = BoundaryPatch("tri", UInt8[CGNS_TRI_3], [1, 2, 3], [1, 4])
         mesh = RawMesh{Float64}(
@@ -28,7 +29,7 @@ using JET
         plan = HaloPlan(
             1,
             1,
-            Euler3DImplicit.SVector{3, Float64}[],
+            SVector{3, Float64}[],
             Int[],
             Int[],
             Int[],
@@ -41,5 +42,13 @@ using JET
         arr = zeros(Float64, 5, 1)
         JET.@test_opt halo_exchange!(arr, plan, Euler3DImplicit.MPI.COMM_NULL)
         JET.@test_opt halo_accumulate!(arr, plan, Euler3DImplicit.MPI.COMM_NULL)
+
+        gas = GasProperties(1.4, 1.0)
+        W = SVector(1.0, 0.2, -0.1, 0.3, 1.0)
+        S = SVector(0.1, 0.2, 0.3)
+        JET.@test_opt primitive_to_conservative(W, gas)
+        JET.@test_opt conservative_to_primitive(primitive_to_conservative(W, gas), gas)
+        JET.@test_opt compute_flux(HLLCFlux(), W, W, S, gas)
+        JET.@test_opt limiter_phi(NishikawaR3Limiter(1.0, 1.0e-30), 0.5, 1.0, 1.0e-6)
     end
 end

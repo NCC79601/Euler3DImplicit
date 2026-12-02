@@ -8,7 +8,7 @@ module Euler3DImplicit
 
 using HDF5: HDF5, attrs, h5open, read_attribute
 using InteractiveUtils: subtypes
-using LinearAlgebra: cross, dot, norm
+using LinearAlgebra: UpperTriangular, cross, dot, norm, normalize, qr
 using Metis: Metis
 using MPI: MPI
 using NearestNeighbors: KDTree, nn
@@ -21,6 +21,7 @@ using YAML: YAML
 include("abstract_types.jl")
 include("config/registry.jl")
 include("config/schema_mesh.jl")
+include("config/schema_bc.jl")
 include("config/schema_physics.jl")
 include("config/schema_solver.jl")
 include("config/loader.jl")
@@ -35,13 +36,24 @@ include("mesh/partition/halo.jl")
 include("mesh/partition/rcmk.jl")
 include("parallel/comm.jl")
 include("mesh/partition/distribute.jl")
+include("physics/eos.jl")
+include("physics/nondim.jl")
+include("physics/riemann/hllc.jl")
+include("physics/bc/bc_table.jl")
+include("physics/bc/boundary_conditions.jl")
+include("discretization/wlsq.jl")
+include("discretization/limiters/limiters.jl")
+include("discretization/residual.jl")
+include("utils/numerics/ks_smooth.jl")
 
 # Abstract extension interfaces
 export AbstractMeshReader,
        AbstractInterfaceConfig,
        AbstractEquationModel,
        AbstractFluidModel,
+       AbstractGradientConfig,
        AbstractLimiter,
+       AbstractFlux,
        AbstractBoundaryCondition,
        AbstractInitialCondition,
        AbstractLinearSolverBackend,
@@ -59,12 +71,17 @@ export ConfigError,
        PatchSideConfig,
        TranslationalPeriodicConfig,
        StarCGNSReader,
+       ReferenceStateConfig,
+       WLSQGradientConfig,
+       HLLCFlux,
        PhysicsConfig,
        EulerEquation,
        IdealAir,
        NishikawaR3Limiter,
+       VenkatakrishnanLimiter,
        NoLimiter,
        InletBC,
+       SupersonicInletBC,
        OutletBC,
        SlipWallBC,
        FarfieldBC,
@@ -132,5 +149,42 @@ export PeriodicReduction,
        gather_owned_field,
        halo_exchange!,
        halo_accumulate!
+
+# Physics, nondimensionalization, discretization, and residual kernels
+export GasProperties,
+       ReferenceScales,
+       BoundaryPatchData,
+       WLSQOperators,
+       ResidualWorkspace,
+       SpatialDiscretization,
+       pressure,
+       sound_speed,
+       total_energy,
+       total_enthalpy,
+       conservative_to_primitive,
+       primitive_to_conservative,
+       conservative_to_primitive!,
+       primitive_to_conservative!,
+       nondim_gas,
+       compute_reference_scales,
+       nondimensionalize_geometry,
+       nondim_primitive,
+       redim_primitive,
+       nondim_conservative,
+       redim_conservative,
+       initialize_flow!,
+       euler_physical_flux,
+       compute_flux,
+       build_boundary_conditions,
+       build_wlsq_operators,
+       compute_gradients!,
+       limiter_phi,
+       compute_limiters!,
+       build_spatial_discretization,
+       compute_residual_1st!,
+       compute_residual_2nd!,
+       compute_residual!,
+       ks_max,
+       ks_min
 
 end # module Euler3DImplicit

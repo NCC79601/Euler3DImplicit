@@ -1,16 +1,22 @@
 using Test
 using Euler3DImplicit: MPI
 
-@testset "MPI Distributed Mesh & Halo Exchange" begin
+@testset "MPI Distributed Mesh, Halo & Residual Equivalence" begin
     proj_dir = normpath(joinpath(@__DIR__, ".."))
-    worker = joinpath(@__DIR__, "mpi_distribute_worker.jl")
+    dist_worker = joinpath(@__DIR__, "mpi_distribute_worker.jl")
+    res_worker = joinpath(@__DIR__, "mpi_residual_worker.jl")
     julia_exe = Base.julia_cmd()
     mpi_cmd = MPI.mpiexec()
 
     for np in (1, 2, 4)
-        @testset "MPI ranks = $np" begin
-            proc = run(`$mpi_cmd -n $np $julia_exe --project=$proj_dir $worker`)
+        @testset "MPI Distribute ranks = $np" begin
+            proc = run(`$mpi_cmd -n $np $julia_exe --project=$proj_dir $dist_worker`)
             @test success(proc)
         end
+    end
+
+    @testset "MPI 4-Rank vs 1-Rank Residual Equivalence" begin
+        proc = run(`$mpi_cmd -n 4 $julia_exe --project=$proj_dir $res_worker`)
+        @test success(proc)
     end
 end

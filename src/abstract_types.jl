@@ -35,16 +35,30 @@ Abstract base type for thermodynamic fluid models (e.g., `IdealAir`).
 abstract type AbstractFluidModel end
 
 """
+    AbstractGradientConfig
+
+Abstract base type for spatial gradient reconstruction strategies (e.g., `WLSQGradientConfig`).
+"""
+abstract type AbstractGradientConfig end
+
+"""
     AbstractLimiter
 
-Abstract base type for slope/gradient limiters (e.g., `NishikawaR3Limiter`, `NoLimiter`).
+Abstract base type for slope/gradient limiters (e.g., `NishikawaR3Limiter`, `VenkatakrishnanLimiter`, `NoLimiter`).
 """
 abstract type AbstractLimiter end
 
 """
+    AbstractFlux
+
+Abstract base type for numerical Riemann flux schemes (e.g., `HLLCFlux`).
+"""
+abstract type AbstractFlux end
+
+"""
     AbstractBoundaryCondition
 
-Abstract base type for boundary conditions (e.g., `InletBC`, `OutletBC`, `SlipWallBC`, `FarfieldBC`).
+Abstract base type for boundary conditions (e.g., `InletBC`, `SupersonicInletBC`, `OutletBC`, `SlipWallBC`, `FarfieldBC`).
 """
 abstract type AbstractBoundaryCondition end
 

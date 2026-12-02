@@ -1,0 +1,157 @@
+using Test
+using Euler3DImplicit: MPI, SVector, dot, norm
+
+@testset "Physics: EOS, Nondim, HLLC & BCs" begin
+    @testset "Ideal Gas EOS & State Conversions" begin
+        gas = GasProperties(1.4, 287.058)
+        W = SVector(1.225, 120.0, -35.0, 20.0, 101325.0)
+        U = primitive_to_conservative(W, gas)
+        W_back = conservative_to_primitive(U, gas)
+        @test maximum(abs, W_back - W) < 1.0e-11
+        @test pressure(U, gas) ≈ W[5]
+        @test sound_speed(W, gas) ≈ sqrt(1.4 * 101325.0 / 1.225)
+        @test total_energy(W, gas) ≈ U[5]
+        @test total_enthalpy(W, gas) ≈ (U[5] + W[5]) / W[1]
+
+        W_mat = Matrix{Float64}(undef, 5, 3)
+        U_mat = hcat(Vector(U), Vector(U), Vector(U))
+        conservative_to_primitive!(W_mat, U_mat, gas)
+        @test maximum(abs, W_mat[:, 2] .- Vector(W)) < 1.0e-11
+    end
+
+    @testset "Reference Scales & Nondimensionalization" begin
+        cfg_path = joinpath(
+            @__DIR__,
+            "..",
+            "examples",
+            "bump_channel_flow",
+            "bump_channel_flow_config.yml"
+        )
+        cfg = load_config(cfg_path)
+        mesh = read_mesh(cfg)
+        mappings = match_periodic_interfaces(mesh, cfg)
+        red, part = partition_mesh(mesh, mappings, 1)
+        sub = extract_partition_submeshes(mesh, red, part, 1)[1]
+        dmesh = build_local_distributed_mesh(sub, red.n_dofs)
+
+        ref = compute_reference_scales(cfg, dmesh)
+        @test ref.L_ref ≈ 1.0 atol = 1.0e-12
+        @test ref.p_ref ≈ 101325.0
+        @test ref.T_ref ≈ 300.0
+        gas_nd = nondim_gas(ref)
+        @test gas_nd.R == 1.0
+
+        W_dim = SVector(ref.ρ_ref, 100.0, -20.0, 50.0, 90000.0)
+        @test maximum(abs, redim_primitive(nondim_primitive(W_dim, ref), ref) - W_dim) <=
+              1.0e-14 * norm(W_dim)
+        U_dim = primitive_to_conservative(W_dim, GasProperties(cfg.physics.fluid))
+        @test maximum(
+            abs,
+            redim_conservative(nondim_conservative(U_dim, ref), ref) - U_dim
+        ) <= 1.0e-14 * norm(U_dim)
+
+        # Multi-inlet auto reference emits a warning and falls back to first inlet.
+        in1 = InletBC(
+            "in1", ["FlowDomain.Inlet"], 120000.0, 320.0, "normal_to_patch", nothing)
+        in2 = InletBC(
+            "in2", ["FlowDomain.Outlet"], 90000.0, 290.0, "normal_to_patch", nothing)
+        phys_multi = PhysicsConfig(
+            cfg.physics.equation,
+            cfg.physics.fluid,
+            ReferenceStateConfig(),
+            2,
+            cfg.physics.gradient,
+            cfg.physics.flux,
+            cfg.physics.limiter,
+            AbstractBoundaryCondition[in1, in2],
+            cfg.physics.initial_conditions
+        )
+        cfg_multi = SimulationConfig(cfg.metadata, cfg.mesh, phys_multi, cfg.solver)
+        ref_multi = @test_logs (:warn, r"Multiple InletBC") compute_reference_scales(
+            cfg_multi,
+            dmesh
+        )
+        @test ref_multi.p_ref ≈ 120000.0
+    end
+
+    @testset "3D HLLC Riemann Solver Properties" begin
+        gas = GasProperties(1.4, 1.0)
+        flux = HLLCFlux()
+        S = SVector(0.3, -0.4, 0.5)
+        W = SVector(1.1, 0.4, -0.2, 0.7, 1.0)
+
+        # Consistency: F_HLLC(W, W, S) == F_phys(W, S)
+        @test maximum(abs, compute_flux(flux, W, W, S, gas) -
+                           euler_physical_flux(W, S, gas)) <
+              1.0e-14
+
+        # Conservation / antisymmetry: F(WL, WR, S) == -F(WR, WL, -S)
+        WL = SVector(1.0, 0.6, 0.1, -0.2, 1.2)
+        WR = SVector(0.7, -0.2, 0.3, 0.1, 0.6)
+        f_lr = compute_flux(flux, WL, WR, S, gas)
+        f_rl = compute_flux(flux, WR, WL, -S, gas)
+        @test maximum(abs, f_lr + f_rl) < 1.0e-14
+
+        # Rotational invariance around z-axis
+        θ = 0.73
+        Q = [cos(θ) -sin(θ) 0.0
+             sin(θ) cos(θ) 0.0
+             0.0 0.0 1.0]
+        rot_vec(v) = SVector{3, Float64}(Q * Vector(v))
+        rot_W(st) = begin
+            u = rot_vec(SVector(st[2], st[3], st[4]))
+            SVector(st[1], u[1], u[2], u[3], st[5])
+        end
+        f_rot = compute_flux(flux, rot_W(WL), rot_W(WR), rot_vec(S), gas)
+        @test f_rot[1] ≈ f_lr[1] atol = 1.0e-14
+        @test f_rot[5] ≈ f_lr[5] atol = 1.0e-14
+        mom_rot = SVector(f_rot[2], f_rot[3], f_rot[4])
+        @test maximum(abs, mom_rot - rot_vec(SVector(f_lr[2], f_lr[3], f_lr[4]))) < 1.0e-14
+    end
+
+    @testset "Boundary Conditions & Not-Implemented Guards" begin
+        gas = GasProperties(1.4, 1.0)
+        n = SVector(0.0, 0.0, -1.0)
+
+        # Inlet AD-smoothness at stagnation (u = 0, p = p0, T = T0)
+        inlet = Euler3DImplicit.ScaledInletBC(
+            "in", 1.0, 1.0, "normal_to_patch", SVector(0.0, 0.0, 0.0))
+        W_stag = SVector(1.0, 0.0, 0.0, 0.0, 1.0)
+        Wb = Euler3DImplicit._inlet_boundary_state(W_stag, n, inlet, gas)
+        @test maximum(abs, Wb - W_stag) < 1.0e-14
+
+        # Subsonic inlet inflow with p_i < p0
+        W_sub = SVector(0.9, 0.0, 0.0, 0.4, 0.85)
+        Wb_sub = Euler3DImplicit._inlet_boundary_state(W_sub, n, inlet, gas)
+        @test Wb_sub[4] > 0.0 && Wb_sub[5] < 1.0 && Wb_sub[1] > 0.0
+
+        # Outlet: subsonic, supersonic, and backflow
+        n_out = SVector(0.0, 0.0, 1.0)
+        Wb_out_sub = Euler3DImplicit._outlet_boundary_state(
+            SVector(1.0, 0.0, 0.0, 0.5, 0.9),
+            n_out,
+            0.8,
+            0.95,
+            gas
+        )
+        @test Wb_out_sub[5] ≈ 0.8
+
+        W_sup = SVector(1.0, 0.0, 0.0, 2.5, 0.8)
+        @test Euler3DImplicit._outlet_boundary_state(W_sup, n_out, 0.5, 0.95, gas) == W_sup
+
+        Wb_back = Euler3DImplicit._outlet_boundary_state(
+            SVector(1.0, 0.0, 0.0, -0.2, 0.85),
+            n_out,
+            0.8,
+            0.96,
+            gas
+        )
+        @test Wb_back[1] ≈ 0.8 / 0.96
+
+        # Reserved unimplemented methods throw immediately
+        ref = ReferenceScales(1.0, 101325.0, 300.0, IdealAir(1.4, 287.058))
+        ff_nrbc = FarfieldBC(
+            "ff", ["p"], 0.5, 101325.0, 300.0, SVector(1.0, 0.0, 0.0), "nrbc_1d")
+        @test_throws ErrorException Euler3DImplicit._scale_bc(ff_nrbc, ref, gas)
+    end
+end

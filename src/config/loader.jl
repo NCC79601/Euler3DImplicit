@@ -77,22 +77,85 @@ function validate_config(cfg::SimulationConfig)
         phys.fluid.R > 0.0 || throw(ConfigError("Gas constant R must be > 0."))
     end
 
+    ref = phys.reference_state
+    if !(ref.method in ("auto", "manual"))
+        throw(
+            ConfigError(
+            "`physics.reference_state.method` must be \"auto\" or \"manual\", got \"$(ref.method)\".",
+        ),
+        )
+    end
+    if ref.method == "manual"
+        (ref.pressure !== nothing && ref.pressure > 0.0) ||
+            throw(ConfigError("Manual reference_state requires positive `pressure`."))
+        (ref.temperature !== nothing && ref.temperature > 0.0) ||
+            throw(ConfigError("Manual reference_state requires positive `temperature`."))
+    end
+    if ref.length !== nothing && ref.length <= 0.0
+        throw(ConfigError("`physics.reference_state.length` must be > 0."))
+    end
+
+    if phys.gradient isa WLSQGradientConfig
+        phys.gradient.weight_power >= 0.0 ||
+            throw(ConfigError("`physics.gradient.weight_power` must be >= 0."))
+    end
+
     for bc in phys.boundary_conditions
         if bc isa InletBC
             bc.total_pressure > 0.0 ||
                 throw(ConfigError("Inlet `$(bc.name)` total_pressure must be > 0."))
             bc.total_temperature > 0.0 ||
                 throw(ConfigError("Inlet `$(bc.name)` total_temperature must be > 0."))
+            if !(bc.direction_method in ("normal_to_patch", "vector"))
+                throw(
+                    ConfigError(
+                    "Inlet `$(bc.name)` direction method \"$(bc.direction_method)\" is unsupported (use \"normal_to_patch\" or \"vector\").",
+                ),
+                )
+            end
+            if bc.direction_method == "vector" &&
+               (bc.direction_vector === nothing || norm(bc.direction_vector) == 0.0)
+                throw(
+                    ConfigError(
+                    "Inlet `$(bc.name)` with `method: vector` requires a non-zero `vector`.",
+                ),
+                )
+            end
+        elseif bc isa SupersonicInletBC
+            bc.mach > 0.0 ||
+                throw(ConfigError("SupersonicInlet `$(bc.name)` mach must be > 0."))
+            bc.pressure > 0.0 ||
+                throw(ConfigError("SupersonicInlet `$(bc.name)` pressure must be > 0."))
+            bc.temperature > 0.0 ||
+                throw(ConfigError("SupersonicInlet `$(bc.name)` temperature must be > 0."))
+            norm(bc.direction) > 0.0 ||
+                throw(ConfigError("SupersonicInlet `$(bc.name)` direction must be non-zero."))
         elseif bc isa OutletBC
             bc.static_pressure > 0.0 ||
                 throw(ConfigError("Outlet `$(bc.name)` static_pressure must be > 0."))
             bc.backflow_temperature > 0.0 ||
                 throw(ConfigError("Outlet `$(bc.name)` backflow_temperature must be > 0."))
+            if !(bc.pressure_mode in ("uniform", "average"))
+                throw(
+                    ConfigError(
+                    "Outlet `$(bc.name)` pressure_mode must be \"uniform\" or \"average\", got \"$(bc.pressure_mode)\".",
+                ),
+                )
+            end
         elseif bc isa FarfieldBC
             bc.pressure > 0.0 ||
                 throw(ConfigError("Farfield `$(bc.name)` pressure must be > 0."))
             bc.temperature > 0.0 ||
                 throw(ConfigError("Farfield `$(bc.name)` temperature must be > 0."))
+            norm(bc.direction) > 0.0 ||
+                throw(ConfigError("Farfield `$(bc.name)` direction must be non-zero."))
+            if !(bc.method in ("riemann", "nrbc_1d"))
+                throw(
+                    ConfigError(
+                    "Farfield `$(bc.name)` method must be \"riemann\" or \"nrbc_1d\", got \"$(bc.method)\".",
+                ),
+                )
+            end
         end
     end
 
