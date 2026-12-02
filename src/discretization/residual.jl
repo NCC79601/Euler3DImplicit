@@ -74,7 +74,7 @@ function build_spatial_discretization(
     gas_nd = nondim_gas(ref)
     geom_nd = nondimensionalize_geometry(dmesh.geom, ref)
     wlsq = build_wlsq_operators(dmesh, geom_nd, cfg)
-    bcs = build_boundary_conditions(dmesh, geom_nd, cfg, ref, gas_nd)
+    bcs = build_boundary_conditions(dmesh, geom_nd, cfg, ref)
 
     return SpatialDiscretization(
         dmesh.n_owned,
@@ -91,6 +91,24 @@ function build_spatial_discretization(
         cfg.physics.limiter,
         bcs
     )
+end
+
+"""
+    initialize_flow!(
+        U::AbstractMatrix{Float64},
+        cfg::SimulationConfig,
+        disc::SpatialDiscretization,
+    )
+
+Populate nondimensional conservative state matrix `U` (`5 × n_local`) from the initial
+condition configured in `cfg`.
+"""
+function initialize_flow!(
+        U::AbstractMatrix{Float64},
+        cfg::SimulationConfig,
+        disc::SpatialDiscretization
+)
+    return _initialize_flow!(U, cfg, disc.ref, disc.gas)
 end
 
 @inline function _sub_flux!(R::AbstractMatrix{T}, node::Int, f::SVector{5, T}) where {T}

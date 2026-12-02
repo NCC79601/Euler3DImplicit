@@ -48,7 +48,14 @@ using Euler3DImplicit: SVector
         S = SVector(0.1, 0.2, 0.3)
         JET.@test_opt primitive_to_conservative(W, gas)
         JET.@test_opt conservative_to_primitive(primitive_to_conservative(W, gas), gas)
+        JET.@test_opt convective_flux(W, S, gas)
         JET.@test_opt compute_flux(HLLCFlux(), W, W, S, gas)
         JET.@test_opt limiter_phi(NishikawaR3Limiter(1.0, 1.0e-30), 0.5, 1.0, 1.0e-6)
+        JET.@test_opt Euler3DImplicit._inlet_boundary_state(
+            W,
+            SVector(0.0, 0.0, -1.0),
+            InletBC("in", String[], 1.0, 1.0, "normal_to_patch"),
+            gas
+        )
     end
 end

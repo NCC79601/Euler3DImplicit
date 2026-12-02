@@ -52,9 +52,9 @@ using Euler3DImplicit: MPI, SVector, dot, norm
 
         # Multi-inlet auto reference emits a warning and falls back to first inlet.
         in1 = InletBC(
-            "in1", ["FlowDomain.Inlet"], 120000.0, 320.0, "normal_to_patch", nothing)
+            "in1", ["FlowDomain.Inlet"], 120000.0, 320.0, "normal_to_patch")
         in2 = InletBC(
-            "in2", ["FlowDomain.Outlet"], 90000.0, 290.0, "normal_to_patch", nothing)
+            "in2", ["FlowDomain.Outlet"], 90000.0, 290.0, "normal_to_patch")
         phys_multi = PhysicsConfig(
             cfg.physics.equation,
             cfg.physics.fluid,
@@ -80,9 +80,9 @@ using Euler3DImplicit: MPI, SVector, dot, norm
         S = SVector(0.3, -0.4, 0.5)
         W = SVector(1.1, 0.4, -0.2, 0.7, 1.0)
 
-        # Consistency: F_HLLC(W, W, S) == F_phys(W, S)
+        # Consistency: F_HLLC(W, W, S) == F_conv(W, S)
         @test maximum(abs, compute_flux(flux, W, W, S, gas) -
-                           euler_physical_flux(W, S, gas)) <
+                           convective_flux(W, S, gas)) <
               1.0e-14
 
         # Conservation / antisymmetry: F(WL, WR, S) == -F(WR, WL, -S)
@@ -114,8 +114,7 @@ using Euler3DImplicit: MPI, SVector, dot, norm
         n = SVector(0.0, 0.0, -1.0)
 
         # Inlet AD-smoothness at stagnation (u = 0, p = p0, T = T0)
-        inlet = Euler3DImplicit.ScaledInletBC(
-            "in", 1.0, 1.0, "normal_to_patch", SVector(0.0, 0.0, 0.0))
+        inlet = InletBC("in", String[], 1.0, 1.0, "normal_to_patch")
         W_stag = SVector(1.0, 0.0, 0.0, 0.0, 1.0)
         Wb = Euler3DImplicit._inlet_boundary_state(W_stag, n, inlet, gas)
         @test maximum(abs, Wb - W_stag) < 1.0e-14
@@ -148,10 +147,26 @@ using Euler3DImplicit: MPI, SVector, dot, norm
         )
         @test Wb_back[1] ≈ 0.8 / 0.96
 
-        # Reserved unimplemented methods throw immediately
+        # Nondim BC consistency for SupersonicInletBC and FarfieldBC
         ref = ReferenceScales(1.0, 101325.0, 300.0, IdealAir(1.4, 287.058))
+        sup_in = SupersonicInletBC(
+            "sup", ["in"], 2.0, 101325.0, 300.0, SVector(0.0, 0.0, 3.0))
+        sup_nd = Euler3DImplicit._nondim_bc(sup_in, ref)
+        W_sup_nd = Euler3DImplicit._freestream_primitive_state(
+            sup_nd.mach,
+            sup_nd.pressure,
+            sup_nd.temperature,
+            sup_nd.direction,
+            gas,
+            Float64
+        )
+        @test W_sup_nd[1] ≈ 1.0
+        @test W_sup_nd[4] ≈ 2.0 * sqrt(1.4)
+        @test W_sup_nd[5] ≈ 1.0
+
+        # Reserved unimplemented methods throw immediately
         ff_nrbc = FarfieldBC(
             "ff", ["p"], 0.5, 101325.0, 300.0, SVector(1.0, 0.0, 0.0), "nrbc_1d")
-        @test_throws ErrorException Euler3DImplicit._scale_bc(ff_nrbc, ref, gas)
+        @test_throws ErrorException Euler3DImplicit._nondim_bc(ff_nrbc, ref)
     end
 end

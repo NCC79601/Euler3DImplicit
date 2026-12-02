@@ -4,37 +4,15 @@
 Evaluate the scalar slope limiter factor `ϕ ∈ [0, 1]` for allowed excursion `Δp`
 and reconstructed face increment `Δm`.
 """
-function limiter_phi end
-
-@inline function limiter_phi(::NishikawaR3Limiter, Δp::T, Δm::T, ϵ3::T) where {T}
-    # Nishikawa (2022) R3 limiter (Eq. 5.5-5.7, p = 3): C^1 smooth at a = 2b.
-    a = abs(Δp)
-    b = abs(Δm)
-    a > T(2) * b && return one(T)
-    a3_eps = a^3 + ϵ3
-    S3 = T(4) * b^2
-    return (a3_eps + a * S3) / (a3_eps + b * (a^2 + S3))
+@inline function limiter_phi(lim::AbstractLimiter, ::T, ::T, ::T) where {T}
+    error("Limiter $(typeof(lim)) is not implemented yet.")
 end
 
-@inline function limiter_phi(::VenkatakrishnanLimiter, Δp::T, Δm::T, ϵ2::T) where {T}
-    # Venkatakrishnan modified limiter (Eq. 5.4), capped at 1 when a >= 2b.
-    a = abs(Δp)
-    b = abs(Δm)
-    a >= T(2) * b && return one(T)
-    a2_eps = a^2 + ϵ2
-    return (a2_eps + T(2) * a * b) / (a2_eps + T(2) * b^2 + a * b)
+@inline function _limiter_eps_param(lim::AbstractLimiter, ::T) where {T}
+    error("Limiter $(typeof(lim)) is not implemented yet.")
 end
 
-@inline limiter_phi(::NoLimiter, Δp::T, ::T, ::T) where {T} = one(T)
-
-@inline function _limiter_eps_param(lim::NishikawaR3Limiter, Δx::T)::T where {T}
-    return max((T(lim.K) * Δx)^4, T(lim.ϵ_floor))
-end
-
-@inline function _limiter_eps_param(lim::VenkatakrishnanLimiter, Δx::T)::T where {T}
-    return max((T(lim.K) * Δx)^3, T(lim.ϵ_floor))
-end
-
+@inline limiter_phi(::NoLimiter, ::T, ::T, ::T) where {T} = one(T)
 @inline _limiter_eps_param(::NoLimiter, ::T) where {T} = zero(T)
 
 """
@@ -57,9 +35,9 @@ function compute_limiters!(
         W_min::AbstractMatrix{T},
         W_max::AbstractMatrix{T},
         W::AbstractMatrix{T},
-        ∇W::Array{T, 3},
+        ::Array{T, 3},
         ops::WLSQOperators{T},
-        geom_nd::DualGeometry{T},
+        ::DualGeometry{T},
         ::NoLimiter
 ) where {T}
     @inbounds for i in 1:(ops.n_owned), q in 1:5
@@ -79,7 +57,7 @@ function compute_limiters!(
         ∇W::Array{T, 3},
         ops::WLSQOperators{T},
         geom_nd::DualGeometry{T},
-        limiter::Union{NishikawaR3Limiter, VenkatakrishnanLimiter}
+        limiter::AbstractLimiter
 ) where {T}
     coords = geom_nd.coords
     vols = geom_nd.volumes
@@ -125,17 +103,4 @@ function compute_limiters!(
         end
     end
     return Ψ
-end
-
-function compute_limiters!(
-        ::AbstractMatrix{T},
-        ::AbstractMatrix{T},
-        ::AbstractMatrix{T},
-        ::AbstractMatrix{T},
-        ::Array{T, 3},
-        ::WLSQOperators{T},
-        ::DualGeometry{T},
-        limiter::AbstractLimiter
-) where {T}
-    error("Limiter $(typeof(limiter)) is not implemented yet.")
 end

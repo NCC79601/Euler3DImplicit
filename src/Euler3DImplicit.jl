@@ -20,10 +20,10 @@ using YAML: YAML
 
 include("abstract_types.jl")
 include("config/registry.jl")
-include("config/schema_mesh.jl")
-include("config/schema_bc.jl")
-include("config/schema_physics.jl")
-include("config/schema_solver.jl")
+include("config/mesh.jl")
+include("config/bc.jl")
+include("config/physics.jl")
+include("config/solver.jl")
 include("config/loader.jl")
 include("mesh/types.jl")
 include("mesh/io/abstract_reader.jl")
@@ -39,10 +39,17 @@ include("mesh/partition/distribute.jl")
 include("physics/eos.jl")
 include("physics/nondim.jl")
 include("physics/riemann/hllc.jl")
-include("physics/bc/bc_table.jl")
-include("physics/bc/boundary_conditions.jl")
+include("physics/bc/patch_data.jl")
+include("physics/bc/dispatch.jl")
+include("physics/bc/slip_wall.jl")
+include("physics/bc/inlet.jl")
+include("physics/bc/supersonic_inlet.jl")
+include("physics/bc/outlet.jl")
+include("physics/bc/farfield.jl")
 include("discretization/wlsq.jl")
-include("discretization/limiters/limiters.jl")
+include("discretization/limiters/interface.jl")
+include("discretization/limiters/nishikawa_r3.jl")
+include("discretization/limiters/venkatakrishnan.jl")
 include("discretization/residual.jl")
 include("utils/numerics/ks_smooth.jl")
 
@@ -173,7 +180,7 @@ export GasProperties,
        nondim_conservative,
        redim_conservative,
        initialize_flow!,
-       euler_physical_flux,
+       convective_flux,
        compute_flux,
        build_boundary_conditions,
        build_wlsq_operators,

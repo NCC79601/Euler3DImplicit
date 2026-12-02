@@ -1,9 +1,9 @@
 """
-    euler_physical_flux(W::SVector{5, T}, S::SVector{3, T}, gas::GasProperties) -> SVector{5, T}
+    convective_flux(W::SVector{5, T}, S::SVector{3, T}, gas::GasProperties) -> SVector{5, T}
 
 Evaluate the 3D inviscid Euler convective flux `F(W) ⋅ S` integrated over directed area `S`.
 """
-@inline function euler_physical_flux(
+@inline function convective_flux(
         W::SVector{5, T},
         S::SVector{3, T},
         gas::GasProperties
@@ -31,7 +31,7 @@ end
 ) where {T}
     ρ, u, v, w, p = W[1], W[2], W[3], W[4], W[5]
     U = primitive_to_conservative(W, gas)
-    F_phys = euler_physical_flux(W, n, gas)
+    F_phys = convective_flux(W, n, gas)
     factor = ρ * (S_k - q) / (S_k - S_star)
     dq = S_star - q
     E = U[5] / ρ
@@ -96,8 +96,8 @@ function compute_flux end
     SL = min(qL - aL, q_roe - a_roe)
     SR = max(qR + aR, q_roe + a_roe)
 
-    SL >= zero(T) && return area * euler_physical_flux(W_L, n, gas)
-    SR <= zero(T) && return area * euler_physical_flux(W_R, n, gas)
+    SL >= zero(T) && return area * convective_flux(W_L, n, gas)
+    SR <= zero(T) && return area * convective_flux(W_R, n, gas)
 
     denom = ρL * (SL - qL) - ρR * (SR - qR)
     S_star = (pR - pL + ρL * qL * (SL - qL) - ρR * qR * (SR - qR)) / denom

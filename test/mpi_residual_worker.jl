@@ -9,7 +9,7 @@ function _eval_and_check(cfg::SimulationConfig, comm::MPI.Comm, mode_tag::String
 
     # 1. Free-stream check on initial uniform stagnation field (internal + inlet + walls)
     U_fs = Matrix{Float64}(undef, 5, dmesh.n_local)
-    initialize_flow!(U_fs, cfg, disc.ref, disc.gas)
+    initialize_flow!(U_fs, cfg, disc)
     R_fs = zeros(Float64, 5, dmesh.n_owned)
     compute_residual_2nd!(R_fs, U_fs, disc, ws, comm)
     @assert all(isfinite, R_fs)

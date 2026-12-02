@@ -56,7 +56,19 @@ end
         end
 
         for gcfg in (WLSQGradientConfig(true, 1.0, "qr"), WLSQGradientConfig(false, 0.0, "qr"))
-            ops = build_wlsq_operators(dmesh, geom_nd, gcfg)
+            phys_g = PhysicsConfig(
+                cfg.physics.equation,
+                cfg.physics.fluid,
+                cfg.physics.reference_state,
+                cfg.physics.accuracy_order,
+                gcfg,
+                cfg.physics.flux,
+                cfg.physics.limiter,
+                cfg.physics.boundary_conditions,
+                cfg.physics.initial_conditions
+            )
+            cfg_g = SimulationConfig(cfg.metadata, cfg.mesh, phys_g, cfg.solver)
+            ops = build_wlsq_operators(dmesh, geom_nd, cfg_g)
             ∇W = zeros(Float64, 3, 5, dmesh.n_local)
             compute_gradients!(∇W, W, ops)
             max_err = 0.0
@@ -115,7 +127,7 @@ end
         disc = build_spatial_discretization(dmesh, cfg_fs)
         ws = ResidualWorkspace(dmesh)
         U = Matrix{Float64}(undef, 5, dmesh.n_local)
-        initialize_flow!(U, cfg_fs, disc.ref, disc.gas)
+        initialize_flow!(U, cfg_fs, disc)
         R = zeros(Float64, 5, dmesh.n_owned)
 
         compute_residual_1st!(R, U, disc, ws)
@@ -162,7 +174,7 @@ end
         disc1 = build_spatial_discretization(dmesh1, cfg1)
         ws1 = ResidualWorkspace(dmesh1)
         U1 = Matrix{Float64}(undef, 5, dmesh1.n_local)
-        initialize_flow!(U1, cfg1, disc1.ref, disc1.gas)
+        initialize_flow!(U1, cfg1, disc1)
         R1 = zeros(Float64, 5, dmesh1.n_owned)
         compute_residual_2nd!(R1, U1, disc1, ws1)
         @test maximum(abs, R1) < 1.0e-13

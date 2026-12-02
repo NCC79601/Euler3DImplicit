@@ -11,22 +11,7 @@ struct WLSQOperators{T <: AbstractFloat}
     coeffs::Matrix{T}
 end
 
-"""
-    build_wlsq_operators(
-        dmesh::DistributedMesh{T},
-        geom_nd::DualGeometry{T},
-        grad_cfg::WLSQGradientConfig,
-    ) -> WLSQOperators{T}
-    build_wlsq_operators(
-        dmesh::DistributedMesh{T},
-        geom_nd::DualGeometry{T},
-        cfg::SimulationConfig,
-    ) -> WLSQOperators{T}
-
-Precompute geometric least-squares gradient weights via Householder QR factorization for
-every `owned` vertex using its edge-connected 1-ring neighborhood.
-"""
-function build_wlsq_operators(
+function _build_wlsq_operators(
         dmesh::DistributedMesh{T},
         geom_nd::DualGeometry{T},
         grad_cfg::WLSQGradientConfig
@@ -93,6 +78,16 @@ function build_wlsq_operators(
     return WLSQOperators{T}(n_owned, offsets, neighbors, coeffs)
 end
 
+"""
+    build_wlsq_operators(
+        dmesh::DistributedMesh{T},
+        geom_nd::DualGeometry{T},
+        cfg::SimulationConfig,
+    ) -> WLSQOperators{T}
+
+Precompute geometric least-squares gradient weights via Householder QR factorization for
+every `owned` vertex using its edge-connected 1-ring neighborhood.
+"""
 function build_wlsq_operators(
         dmesh::DistributedMesh{T},
         geom_nd::DualGeometry{T},
@@ -101,7 +96,7 @@ function build_wlsq_operators(
     grad = cfg.physics.gradient
     grad isa WLSQGradientConfig ||
         error("Gradient model $(typeof(grad)) is not implemented yet.")
-    return build_wlsq_operators(dmesh, geom_nd, grad)
+    return _build_wlsq_operators(dmesh, geom_nd, grad)
 end
 
 """

@@ -9,7 +9,17 @@ struct InletBC <: AbstractBoundaryCondition
     total_pressure::Float64
     total_temperature::Float64
     direction_method::String
-    direction_vector::Union{Nothing, SVector{3, Float64}}
+    direction_vector::SVector{3, Float64}
+end
+
+function InletBC(
+        name::String,
+        patch_names::Vector{String},
+        p0::Float64,
+        T0::Float64,
+        dir_method::String
+)
+    return InletBC(name, patch_names, p0, T0, dir_method, SVector(0.0, 0.0, 0.0))
 end
 
 config_name(::Type{InletBC}) = "inlet"
@@ -34,7 +44,7 @@ function from_config(
 
     vel_dir = get(props, "velocity_direction", nothing)
     dir_method = "normal_to_patch"
-    dir_vec = nothing
+    dir_vec = SVector(0.0, 0.0, 0.0)
     if vel_dir isa AbstractDict
         m = get(vel_dir, "method", nothing)
         if m !== nothing

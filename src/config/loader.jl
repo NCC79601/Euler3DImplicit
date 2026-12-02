@@ -113,8 +113,7 @@ function validate_config(cfg::SimulationConfig)
                 ),
                 )
             end
-            if bc.direction_method == "vector" &&
-               (bc.direction_vector === nothing || norm(bc.direction_vector) == 0.0)
+            if bc.direction_method == "vector" && norm(bc.direction_vector) == 0.0
                 throw(
                     ConfigError(
                     "Inlet `$(bc.name)` with `method: vector` requires a non-zero `vector`.",

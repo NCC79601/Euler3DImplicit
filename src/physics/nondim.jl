@@ -178,18 +178,7 @@ end
     )
 end
 
-"""
-    initialize_flow!(
-        U::AbstractMatrix{Float64},
-        cfg::SimulationConfig,
-        ref::ReferenceScales,
-        gas_nd::GasProperties,
-    )
-
-Populate nondimensional conservative state matrix `U` (`5 × n_local`) from the initial
-condition configured in `cfg`.
-"""
-function initialize_flow!(
+function _initialize_flow!(
         U::AbstractMatrix{Float64},
         cfg::SimulationConfig,
         ref::ReferenceScales,
