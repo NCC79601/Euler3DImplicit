@@ -9,7 +9,9 @@ module Euler3DImplicit
 using HDF5: HDF5, attrs, h5open, read_attribute
 using InteractiveUtils: subtypes
 using LinearAlgebra: cross, dot, norm
+using NearestNeighbors: KDTree, nn
 using StaticArrays: SVector
+using WriteVTK: MeshCell, VTKCellTypes, vtk_grid
 using YAML: YAML
 
 include("abstract_types.jl")
@@ -21,6 +23,9 @@ include("config/loader.jl")
 include("mesh/types.jl")
 include("mesh/io/abstract_reader.jl")
 include("mesh/io/star_cgns.jl")
+include("mesh/periodic.jl")
+include("mesh/geometry.jl")
+include("mesh/io/vtk_writer.jl")
 
 # Abstract extension interfaces
 export AbstractMeshReader,
@@ -73,7 +78,7 @@ export ConfigError,
        load_config,
        validate_config
 
-# Mesh types & readers
+# Mesh types, readers, periodic matching, median-dual geometry, and VTK export
 export CGNS_TRI_3,
        CGNS_QUAD_4,
        CGNS_TETRA_4,
@@ -83,12 +88,23 @@ export CGNS_TRI_3,
        CGNS_MIXED,
        BoundaryPatch,
        RawMesh,
+       PeriodicMapping,
+       DualTopology,
+       DualGeometry,
        n_nodes,
        n_cells,
        n_faces,
+       n_edges,
        node_coord,
        cell_vertices,
        patch_face_vertices,
-       read_mesh
+       patch_unique_vertices,
+       read_mesh,
+       match_translational_periodic,
+       match_periodic_interfaces,
+       compute_median_dual,
+       compute_gcl_residuals,
+       export_mesh_vtk,
+       export_patches_vtk
 
 end # module Euler3DImplicit

@@ -5,4 +5,7 @@ using Euler3DImplicit
     include("test_aqua_jet.jl")
     include("test_config.jl")
     include("test_cgns_reader.jl")
+    include("test_periodic.jl")
+    include("test_geometry.jl")
+    include("test_vtk_writer.jl")
 end
