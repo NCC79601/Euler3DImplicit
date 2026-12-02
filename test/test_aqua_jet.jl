@@ -24,5 +24,22 @@ using JET
         JET.@test_opt patch_face_vertices(patch, 1)
         JET.@test_opt Euler3DImplicit.cgns_num_nodes(CGNS_TETRA_4)
         JET.@test_opt compute_gcl_residuals(topo, geom)
+
+        plan = HaloPlan(
+            1,
+            1,
+            Euler3DImplicit.SVector{3, Float64}[],
+            Int[],
+            Int[],
+            Int[],
+            Int[],
+            Vector{Int}[],
+            Int[],
+            Vector{Int}[],
+            Vector{Int}[]
+        )
+        arr = zeros(Float64, 5, 1)
+        JET.@test_opt halo_exchange!(arr, plan, Euler3DImplicit.MPI.COMM_NULL)
+        JET.@test_opt halo_accumulate!(arr, plan, Euler3DImplicit.MPI.COMM_NULL)
     end
 end

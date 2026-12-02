@@ -9,8 +9,12 @@ module Euler3DImplicit
 using HDF5: HDF5, attrs, h5open, read_attribute
 using InteractiveUtils: subtypes
 using LinearAlgebra: cross, dot, norm
+using Metis: Metis
+using MPI: MPI
 using NearestNeighbors: KDTree, nn
+using SparseArrays: SparseMatrixCSC, nzrange, rowvals, sparse
 using StaticArrays: SVector
+using SymRCM: symrcm
 using WriteVTK: MeshCell, VTKCellTypes, vtk_grid
 using YAML: YAML
 
@@ -26,6 +30,11 @@ include("mesh/io/star_cgns.jl")
 include("mesh/periodic.jl")
 include("mesh/geometry.jl")
 include("mesh/io/vtk_writer.jl")
+include("mesh/partition/metis_partition.jl")
+include("mesh/partition/halo.jl")
+include("mesh/partition/rcmk.jl")
+include("parallel/comm.jl")
+include("mesh/partition/distribute.jl")
 
 # Abstract extension interfaces
 export AbstractMeshReader,
@@ -106,5 +115,22 @@ export CGNS_TRI_3,
        compute_gcl_residuals,
        export_mesh_vtk,
        export_patches_vtk
+
+# Partitioning, halo plan, RCMK reordering, and MPI distribution
+export PeriodicReduction,
+       HaloPlan,
+       PartitionSubmesh,
+       DistributedMesh,
+       build_periodic_reduction,
+       build_contracted_adjacency,
+       partition_mesh,
+       extract_partition_submeshes,
+       matrix_bandwidth,
+       reorder_local_rcmk,
+       build_local_distributed_mesh,
+       distribute_mesh,
+       gather_owned_field,
+       halo_exchange!,
+       halo_accumulate!
 
 end # module Euler3DImplicit

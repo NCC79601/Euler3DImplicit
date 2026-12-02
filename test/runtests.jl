@@ -8,4 +8,6 @@ using Euler3DImplicit
     include("test_periodic.jl")
     include("test_geometry.jl")
     include("test_vtk_writer.jl")
+    include("test_partition.jl")
+    include("test_mpi.jl")
 end
