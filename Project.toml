@@ -2,3 +2,18 @@ name = "Euler3DImplicit"
 uuid = "59467462-29a3-4180-ae03-e0debc8fd3bb"
 version = "0.1.0"
 authors = ["NCC79601 <ncc79601@163.com>"]
+
+[deps]
+HDF5 = "f67ccb44-e63f-5c2f-98bd-6dc0ccc4ba2f"
+InteractiveUtils = "b77e0a4c-d291-57a0-90e8-8db25a27a240"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
+YAML = "ddb6d928-2868-570f-bddf-ab3f9cf99eb6"
+
+[compat]
+HDF5 = "0.17.4"
+InteractiveUtils = "1.11.0"
+LinearAlgebra = "1.13.0"
+StaticArrays = "1.9.25"
+YAML = "0.4.18"
+julia = "1.10"
