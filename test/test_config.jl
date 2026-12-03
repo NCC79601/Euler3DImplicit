@@ -98,10 +98,17 @@ end
         @test cfg.solver.linear_solver.preconditioner.ras_overlap == 0
         @test cfg.solver.linear_solver.convergence_criteria isa ConstRelativeResidualDrop
         @test cfg.solver.linear_solver.convergence_criteria.value ≈ 1.0e-4
-        @test cfg.solver.nonlinear_solver.cfl_init ≈ 0.5
+        @test cfg.solver.nonlinear_solver.ptc isa SwitchedEvolutionRelaxationConfig
+        @test cfg.solver.nonlinear_solver.ptc.cfl_init ≈ 0.5
+        @test cfg.solver.nonlinear_solver.ptc.cfl_max ≈ 1.0e6
         @test cfg.solver.nonlinear_solver.line_search isa BacktrackingLineSearchConfig
+        @test cfg.solver.nonlinear_solver.line_search.use_quadratic_model == true
+        @test cfg.solver.nonlinear_solver.line_search.μ_rise ≈ 1.5
         @test cfg.solver.nonlinear_solver.preconditioner_lagging isa NoLagging
         @test cfg.solver.nonlinear_solver.convergence_criteria.value ≈ 1.0e-10
+        @test cfg.output.write_vtk == true
+        @test cfg.output.vtk_prefix == "bump_channel_flow"
+        @test cfg.output.terminal_plot == true
     end
 
     @testset "Validation & Error Reporting" begin

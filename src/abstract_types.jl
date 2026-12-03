@@ -103,3 +103,10 @@ abstract type AbstractLineSearchConfig end
 Abstract base type for preconditioner refresh / lagging strategies.
 """
 abstract type AbstractPreconditionerLagging end
+
+"""
+    AbstractPTCConfig
+
+Abstract base type for pseudo-transient continuation (CFL evolution) strategies.
+"""
+abstract type AbstractPTCConfig end

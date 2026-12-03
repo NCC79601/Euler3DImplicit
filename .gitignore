@@ -8,3 +8,5 @@ agents/
 AGENTS.md
 
 notebooks/
+outputs/
+examples/*/output/

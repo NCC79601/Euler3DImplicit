@@ -100,13 +100,23 @@ function build_local_distributed_mesh(
 end
 
 """
-    distribute_mesh(cfg::SimulationConfig, comm::MPI.Comm) -> DistributedMesh{Float64}
+    distribute_mesh(cfg::SimulationConfig, comm::MPI.Comm=MPI.COMM_NULL) -> DistributedMesh{Float64}
 
 Read the global mesh on rank 0, partition via `Metis.jl` with periodic vertex contraction,
 scatter element-based 1-ring + periodic-ghost submeshes to all MPI ranks, apply local
 RCMK reordering, and construct rank-local median-dual geometry.
 """
-function distribute_mesh(cfg::SimulationConfig, comm::MPI.Comm)::DistributedMesh{Float64}
+function distribute_mesh(
+        cfg::SimulationConfig, comm::MPI.Comm = MPI.COMM_NULL
+)::DistributedMesh{Float64}
+    if comm == MPI.COMM_NULL
+        raw_global = read_mesh(cfg)
+        mappings = match_periodic_interfaces(raw_global, cfg)
+        red, dof_part = partition_mesh(raw_global, mappings, 1)
+        subs = extract_partition_submeshes(raw_global, red, dof_part, 1)
+        return build_local_distributed_mesh(subs[1], red.n_dofs)
+    end
+
     rank = MPI.Comm_rank(comm)
     n_ranks = MPI.Comm_size(comm)
 
@@ -148,8 +158,6 @@ function gather_owned_field(
         dmesh::DistributedMesh,
         comm::MPI.Comm
 ) where {T}
-    rank = MPI.Comm_rank(comm)
-    n_ranks = MPI.Comm_size(comm)
     n_comp = size(local_field, 1)
     size(local_field, 2) >= dmesh.n_owned || throw(
         DimensionMismatch(
@@ -159,6 +167,19 @@ function gather_owned_field(
 
     owned_dofs = dmesh.local_to_global_dof[1:(dmesh.n_owned)]
     owned_vals = Matrix{T}(local_field[:, 1:(dmesh.n_owned)])
+
+    if comm == MPI.COMM_NULL
+        global_field = Matrix{T}(undef, n_comp, dmesh.n_global_dofs)
+        @inbounds for (k, gdof) in enumerate(owned_dofs)
+            for c in 1:n_comp
+                global_field[c, gdof] = owned_vals[c, k]
+            end
+        end
+        return global_field
+    end
+
+    rank = MPI.Comm_rank(comm)
+    n_ranks = MPI.Comm_size(comm)
 
     if rank == 0
         global_field = Matrix{T}(undef, n_comp, dmesh.n_global_dofs)

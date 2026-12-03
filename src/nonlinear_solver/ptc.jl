@@ -1,0 +1,56 @@
+"""
+    initial_cfl(ptc::AbstractPTCConfig) -> Float64
+
+Return the initial CFL number specified by pseudo-transient continuation config `ptc`.
+"""
+function initial_cfl(ptc::AbstractPTCConfig)::Float64
+    error("`initial_cfl` is not implemented for PTC strategy $(typeof(ptc)).")
+end
+
+@inline initial_cfl(ptc::SwitchedEvolutionRelaxationConfig)::Float64 = ptc.cfl_init
+
+"""
+    update_cfl(
+        ptc::AbstractPTCConfig,
+        cfl::Float64,
+        norm_R::Float64,
+        norm_R_prev::Float64,
+    ) -> Float64
+
+Advance the CFL number according to the configured PTC schedule.
+"""
+function update_cfl(
+        ptc::AbstractPTCConfig,
+        ::Float64,
+        ::Float64,
+        ::Float64
+)::Float64
+    error("`update_cfl` is not implemented for PTC strategy $(typeof(ptc)).")
+end
+
+@inline function update_cfl(
+        ptc::SwitchedEvolutionRelaxationConfig,
+        cfl::Float64,
+        norm_R::Float64,
+        norm_R_prev::Float64
+)::Float64
+    if !(isfinite(norm_R) && isfinite(norm_R_prev)) || norm_R <= 0.0 || norm_R_prev <= 0.0
+        return clamp(cfl, ptc.cfl_min, ptc.cfl_max)
+    end
+    raw_factor = (norm_R_prev / norm_R)^ptc.β
+    factor = min(raw_factor, ptc.max_growth_factor)
+    return clamp(cfl * factor, ptc.cfl_min, ptc.cfl_max)
+end
+
+"""
+    shrink_cfl(ptc::AbstractPTCConfig, cfl::Float64) -> Float64
+
+Back off the CFL number after a failed line search or stalled linear solve.
+"""
+function shrink_cfl(ptc::AbstractPTCConfig, ::Float64)::Float64
+    error("`shrink_cfl` is not implemented for PTC strategy $(typeof(ptc)).")
+end
+
+@inline function shrink_cfl(ptc::SwitchedEvolutionRelaxationConfig, cfl::Float64)::Float64
+    return max(ptc.cfl_min, cfl * ptc.shrink_on_failure)
+end

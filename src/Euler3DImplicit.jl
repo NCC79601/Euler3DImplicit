@@ -15,10 +15,11 @@ using LinearAlgebra: LinearAlgebra, I, UpperTriangular, axpby!, axpy!, cross, do
 using Metis: Metis
 using MPI: MPI
 using NearestNeighbors: KDTree, nn
+using Printf: @printf, @sprintf
 using SparseArrays: SparseMatrixCSC, nzrange, rowvals, sparse
 using StaticArrays: SMatrix, SVector
 using SymRCM: symrcm
-using WriteVTK: MeshCell, VTKCellTypes, vtk_grid
+using WriteVTK: MeshCell, VTKCellTypes, pvtk_grid, vtk_grid
 using YAML: YAML
 
 include("abstract_types.jl")
@@ -26,6 +27,8 @@ include("config/registry.jl")
 include("config/mesh.jl")
 include("config/bc.jl")
 include("config/physics.jl")
+include("config/output.jl")
+include("config/nonlinear_solver.jl")
 include("config/solver.jl")
 include("config/loader.jl")
 include("mesh/types.jl")
@@ -54,7 +57,10 @@ include("discretization/limiters/interface.jl")
 include("discretization/limiters/nishikawa_r3.jl")
 include("discretization/limiters/venkatakrishnan.jl")
 include("discretization/residual.jl")
+include("mesh/io/solution_vtk.jl")
+include("nonlinear_solver/ptc.jl")
 include("nonlinear_solver/cfl.jl")
+include("nonlinear_solver/globalization.jl")
 include("parallel/enzyme_rules.jl")
 include("linear_solver/types/block_csr.jl")
 include("linear_solver/types/mpi_vector.jl")
@@ -69,6 +75,10 @@ include("linear_solver/preconditioners/block_ilu0.jl")
 include("linear_solver/jvp_operator.jl")
 include("linear_solver/backends/krylov_gmres.jl")
 include("utils/numerics/ks_smooth.jl")
+include("utils/logger.jl")
+include("utils/plotting.jl")
+include("nonlinear_solver/newton_ptc.jl")
+include("nonlinear_solver/driver.jl")
 
 # Abstract extension interfaces
 export AbstractMeshReader,
@@ -84,7 +94,8 @@ export AbstractMeshReader,
        AbstractPreconditionerConfig,
        AbstractConvergenceCriterion,
        AbstractLineSearchConfig,
-       AbstractPreconditionerLagging
+       AbstractPreconditionerLagging,
+       AbstractPTCConfig
 
 # Configuration API
 export ConfigError,
@@ -110,6 +121,7 @@ export ConfigError,
        SlipWallBC,
        FarfieldBC,
        UniformIC,
+       OutputConfig,
        SolverConfig,
        ParallelConfig,
        LinearSolverConfig,
@@ -118,6 +130,7 @@ export ConfigError,
        ILUPreconditionerConfig,
        ConstRelativeResidualDrop,
        EisenstatWalkerCriterion,
+       SwitchedEvolutionRelaxationConfig,
        BacktrackingLineSearchConfig,
        NoLagging,
        FixedIntervalLagging,
@@ -222,6 +235,21 @@ export GasProperties,
        compute_jvp!,
        compute_forcing_term,
        solve_linear_system!,
+       initial_cfl,
+       update_cfl,
+       shrink_cfl,
+       LineSearchResult,
+       compute_residual_norms,
+       check_state_positivity,
+       line_search!,
+       NonlinearHistoryEntry,
+       NonlinearSolveResult,
+       ResidualLogger,
+       render_braille_residual_plot,
+       solve_steady!,
+       compute_boundary_integrals,
+       run_simulation,
+       export_solution_vtk,
        ks_max,
        ks_min
 

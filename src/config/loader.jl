@@ -17,8 +17,13 @@ function load_config(path::AbstractString)::SimulationConfig
     mesh = MeshConfig(require_key(raw, "mesh", "root"); base_dir = base_dir)
     physics = PhysicsConfig(require_key(raw, "physics", "root"))
     solver = SolverConfig(require_key(raw, "solver", "root"))
+    output = OutputConfig(
+        get(raw, "output", Dict{String, Any}());
+        base_dir = base_dir,
+        case_name = metadata.name
+    )
 
-    cfg = SimulationConfig(metadata, mesh, physics, solver)
+    cfg = SimulationConfig(metadata, mesh, physics, solver, output)
     validate_config(cfg)
     return cfg
 end
@@ -170,10 +175,41 @@ function validate_config(cfg::SimulationConfig)
         throw(ConfigError("`solver.parallel.processes` must be >= 1."))
     sol.linear_solver.max_iterations >= 1 ||
         throw(ConfigError("Linear solver max_iterations must be >= 1."))
-    sol.nonlinear_solver.cfl_init > 0.0 ||
-        throw(ConfigError("`CFL_init` must be > 0."))
+
+    ptc = sol.nonlinear_solver.ptc
+    if ptc isa SwitchedEvolutionRelaxationConfig
+        ptc.cfl_init > 0.0 || throw(ConfigError("`ptc.CFL_init` must be > 0."))
+        ptc.cfl_min > 0.0 || throw(ConfigError("`ptc.CFL_min` must be > 0."))
+        ptc.cfl_max >= ptc.cfl_min ||
+            throw(ConfigError("`ptc.CFL_max` must be >= `ptc.CFL_min`."))
+        ptc.β > 0.0 || throw(ConfigError("`ptc.beta` must be > 0."))
+        0.0 < ptc.shrink_on_failure < 1.0 ||
+            throw(ConfigError("`ptc.shrink_on_failure` must be in (0, 1)."))
+        ptc.max_growth_factor >= 1.0 ||
+            throw(ConfigError("`ptc.max_growth_factor` must be >= 1."))
+    end
+
+    ls = sol.nonlinear_solver.line_search
+    if ls isa BacktrackingLineSearchConfig
+        0.0 < ls.α_min <= ls.α_init <= 1.0 ||
+            throw(ConfigError("`line_search` must satisfy 0 < alpha_min <= alpha_init <= 1."))
+        0.0 < ls.shrink < 1.0 ||
+            throw(ConfigError("`line_search.shrink` must be in (0, 1)."))
+        ls.max_steps >= 1 || throw(ConfigError("`line_search.max_steps` must be >= 1."))
+        0.0 <= ls.c1 < 1.0 || throw(ConfigError("`line_search.c1` must be in [0, 1)."))
+        ls.μ_rise >= 1.0 || throw(ConfigError("`line_search.mu_rise` must be >= 1."))
+        ls.cfl_rise_threshold >= 0.0 ||
+            throw(ConfigError("`line_search.cfl_rise_threshold` must be >= 0."))
+        ls.max_rise_iter >= 0 ||
+            throw(ConfigError("`line_search.max_rise_iter` must be >= 0."))
+        0.0 < ls.σ_min <= ls.σ_max < 1.0 ||
+            throw(ConfigError("`line_search.quadratic_safeguard` must satisfy 0 < sigma_min <= sigma_max < 1."))
+    end
+
     sol.nonlinear_solver.max_iterations >= 1 ||
         throw(ConfigError("Nonlinear solver max_iterations must be >= 1."))
+    cfg.output.print_interval >= 1 ||
+        throw(ConfigError("`output.print_interval` must be >= 1."))
 
     return nothing
 end

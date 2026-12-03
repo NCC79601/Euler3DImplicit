@@ -21,10 +21,20 @@ mesh:
 physics:
   equation_type: Euler
   fluid: air_ideal
+  reference_state:
+    method: auto
   accuracy_order: 2
+  gradient:
+    type: wlsq
+    weighted: true
+    weight_power: 1.0
+    solver: qr
+  flux: HLLC
   limiter:
     type: Nishikawa_R3
-    properties: #TODO
+    properties:
+      K: 1.0
+      epsilon_floor: 1e-30
   boundary_conditions:
   - name: inlet
     type: inlet
@@ -33,13 +43,14 @@ physics:
       total_pressure: 101325
       total_temperature: 300
       velocity_direction:
-        method: normal_to_patch #TODO
+        method: normal_to_patch
   - name: outlet
     type: outlet
     patch_name: ["FlowDomain.Outlet"]
     properties:
-      static_pressure: 101325
-      backflow_temperature: 300 #TODO
+      static_pressure: 80e3
+      backflow_temperature: 288.15
+      pressure_mode: uniform
   - name: wall
     type: slip_wall
     patch_name: ["FlowDomain.Wall", "FlowDomain.Wall_bump"]
@@ -56,22 +67,52 @@ solver:
   linear_solver:
     backend: Julia_native # further PETSc
     solver: GMRES
+    restart: 30
     preconditioner:
       type: ILU
       fillin_level: 0
       RAS_overlap: 0
     convergence_criteria:
-      # support Eisenstat-Walker method in the future
+      # Alternative: method: eisenstat_walker (eta_init: 0.5, eta_max: 0.9, gamma: 0.9, alpha: 2.0)
       method: const_relative_residual_drop
       value: 1e-4
     max_iterations: 1000
   nonlinear_solver:
-    CFL_init: 0.5
-    line_search: #TODO
+    ptc:
+      method: switched_evolution_relaxation
+      CFL_init: 0.5
+      CFL_min: 0.1
+      CFL_max: 1e6
+      beta: 1.0
+      shrink_on_failure: 0.5
+      max_growth_factor: 10.0
+    line_search:
+      method: backtracking
+      alpha_init: 1.0
+      alpha_min: 1e-4
+      shrink: 0.5
+      max_steps: 10
+      c1: 1e-4
+      mu_rise: 1.5
+      cfl_rise_threshold: 10.0
+      max_rise_iter: 10
+      use_quadratic_model: true
+      quadratic_safeguard: [0.1, 0.5]
     preconditioner_lagging:
-      method: 
+      # Alternative: method: fixed_interval (interval: 5)
+      method: none
     convergence_criteria:
       method: const_relative_residual_drop
       value: 1e-10
     max_iterations: 1000
-  
+
+output:
+  directory: ./output
+  vtk_prefix: bump_channel_flow
+  write_vtk: true
+  log_file: solver.log
+  history_file: residuals.csv
+  write_html_report: true
+  html_report: convergence.html
+  print_interval: 1
+  terminal_plot: true

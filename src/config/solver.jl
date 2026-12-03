@@ -81,54 +81,6 @@ function from_config(::Type{EisenstatWalkerCriterion}, dict::AbstractDict)
 end
 
 """
-    BacktrackingLineSearchConfig <: AbstractLineSearchConfig
-
-Positivity-preserving backtracking line search configuration.
-"""
-struct BacktrackingLineSearchConfig <: AbstractLineSearchConfig
-    α_init::Float64
-    α_min::Float64
-    shrink::Float64
-    max_steps::Int
-end
-
-config_name(::Type{BacktrackingLineSearchConfig}) = "backtracking"
-
-function from_config(::Type{BacktrackingLineSearchConfig}, dict::AbstractDict)
-    α_init = parse_float(get(dict, "alpha_init", 1.0), "line_search.alpha_init")
-    α_min = parse_float(get(dict, "alpha_min", 1.0e-4), "line_search.alpha_min")
-    shrink = parse_float(get(dict, "shrink", 0.5), "line_search.shrink")
-    max_steps = parse_int(get(dict, "max_steps", 10), "line_search.max_steps")
-    return BacktrackingLineSearchConfig(α_init, α_min, shrink, max_steps)
-end
-
-"""
-    NoLagging <: AbstractPreconditionerLagging
-
-Rebuild and refactorize the preconditioner at every nonlinear step.
-"""
-struct NoLagging <: AbstractPreconditionerLagging end
-
-config_name(::Type{NoLagging}) = "none"
-from_config(::Type{NoLagging}, ::AbstractDict) = NoLagging()
-
-"""
-    FixedIntervalLagging <: AbstractPreconditionerLagging
-
-Rebuild and refactorize the preconditioner every `interval` nonlinear iterations.
-"""
-struct FixedIntervalLagging <: AbstractPreconditionerLagging
-    interval::Int
-end
-
-config_name(::Type{FixedIntervalLagging}) = "fixed_interval"
-
-function from_config(::Type{FixedIntervalLagging}, dict::AbstractDict)
-    interval = parse_int(get(dict, "interval", 5), "preconditioner_lagging.interval")
-    return FixedIntervalLagging(interval)
-end
-
-"""
     LinearSolverConfig
 
 Settings for the inner Krylov linear solver, preconditioner, and stopping criterion.
@@ -185,11 +137,12 @@ end
 Settings for the outer Newton-PTC nonlinear iteration.
 """
 struct NonlinearSolverConfig{
+    PTC <: AbstractPTCConfig,
     LS <: AbstractLineSearchConfig,
     LG <: AbstractPreconditionerLagging,
     C <: AbstractConvergenceCriterion
 }
-    cfl_init::Float64
+    ptc::PTC
     line_search::LS
     preconditioner_lagging::LG
     convergence_criteria::C
@@ -197,7 +150,23 @@ struct NonlinearSolverConfig{
 end
 
 function NonlinearSolverConfig(dict::AbstractDict)
-    cfl_init = parse_float(get(dict, "CFL_init", 0.5), "solver.nonlinear_solver.CFL_init")
+    raw_ptc = get(dict, "ptc", nothing)
+    ptc = if raw_ptc === nothing
+        cfl_init = parse_float(get(dict, "CFL_init", 0.5), "solver.nonlinear_solver.CFL_init")
+        SwitchedEvolutionRelaxationConfig(
+            cfl_init, min(0.1, cfl_init), 1.0e6, 1.0, 0.5, 10.0
+        )
+    elseif raw_ptc isa AbstractDict
+        pmethod = String(get(raw_ptc, "method", "switched_evolution_relaxation"))
+        parse_component(
+            AbstractPTCConfig,
+            pmethod,
+            raw_ptc;
+            field = "solver.nonlinear_solver.ptc.method"
+        )
+    else
+        throw(ConfigError("`solver.nonlinear_solver.ptc` must be a mapping."))
+    end
 
     raw_ls = get(dict, "line_search", nothing)
     line_search = if raw_ls === nothing
@@ -252,7 +221,7 @@ function NonlinearSolverConfig(dict::AbstractDict)
         get(dict, "max_iterations", 1000),
         "solver.nonlinear_solver.max_iterations"
     )
-    return NonlinearSolverConfig(cfl_init, line_search, lagging, cc, max_iter)
+    return NonlinearSolverConfig(ptc, line_search, lagging, cc, max_iter)
 end
 
 """
@@ -283,4 +252,14 @@ struct SimulationConfig
     mesh::MeshConfig
     physics::PhysicsConfig
     solver::SolverConfig
+    output::OutputConfig
+end
+
+function SimulationConfig(
+        metadata::MetadataConfig,
+        mesh::MeshConfig,
+        physics::PhysicsConfig,
+        solver::SolverConfig
+)
+    return SimulationConfig(metadata, mesh, physics, solver, OutputConfig())
 end

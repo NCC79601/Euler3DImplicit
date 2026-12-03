@@ -73,5 +73,15 @@ using Euler3DImplicit: SMatrix, SVector, ldiv!
         JET.@test_opt factorize!(ilu_tiny, M_tiny)
         JET.@test_opt ldiv!(z_tiny, ilu_tiny, v_tiny)
         JET.@test_opt compute_forcing_term(EisenstatWalkerCriterion(0.5, 0.9, 0.9, 2.0), 1.0, 2.0, 0.5)
+
+        # Sprint 5 hot kernels: SER CFL, Kelley quadratic step, residual norms & positivity
+        ptc_cfg = SwitchedEvolutionRelaxationConfig(0.5, 0.1, 1.0e6, 1.0, 0.5, 10.0)
+        JET.@test_opt update_cfl(ptc_cfg, 1.0, 0.5, 1.0)
+        JET.@test_opt shrink_cfl(ptc_cfg, 1.0)
+        JET.@test_opt Euler3DImplicit._kelley_quadratic_step(
+            1.0, 2.0, 0.5, 1.2, 1.5, 0.1, 0.5)
+        JET.@test_opt compute_residual_norms(arr, 1, Euler3DImplicit.MPI.COMM_NULL)
+        U_pos = repeat(Vector(primitive_to_conservative(W, gas)), 1, 1)
+        JET.@test_opt check_state_positivity(U_pos, 1, gas, Euler3DImplicit.MPI.COMM_NULL)
     end
 end

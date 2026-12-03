@@ -119,6 +119,22 @@ using Euler3DImplicit: MPI, SVector, dot, norm
         Wb = Euler3DImplicit._inlet_boundary_state(W_stag, n, inlet, gas)
         @test maximum(abs, Wb - W_stag) < 1.0e-14
 
+        # Exact isentropic subsonic inflow (M = 0.5) must be a fixed point of InletBC.
+        M_in = 0.5
+        isen_in = 1.0 + 0.5 * gas.γm1 * M_in^2
+        T_in = 1.0 / isen_in
+        p_in = 1.0 / isen_in^(gas.γ * gas.inv_γm1)
+        ρ_in = p_in / (gas.R * T_in)
+        w_in = M_in * sqrt(gas.γ * gas.R * T_in)
+        W_isen = SVector(ρ_in, 0.0, 0.0, w_in, p_in)
+        Wb_isen = Euler3DImplicit._inlet_boundary_state(W_isen, n, inlet, gas)
+        @test maximum(abs, Wb_isen - W_isen) < 1.0e-13
+
+        # Zero-velocity reduced interior temperature/pressure induces strict inward flow (Wb[4] > 0).
+        W_rest_low = SVector(1.0, 0.0, 0.0, 0.0, 0.8)
+        Wb_rest = Euler3DImplicit._inlet_boundary_state(W_rest_low, n, inlet, gas)
+        @test Wb_rest[4] > 0.1 && Wb_rest[5] < 1.0 && Wb_rest[1] > 0.0
+
         # Subsonic inlet inflow with p_i < p0
         W_sub = SVector(0.9, 0.0, 0.0, 0.4, 0.85)
         Wb_sub = Euler3DImplicit._inlet_boundary_state(W_sub, n, inlet, gas)

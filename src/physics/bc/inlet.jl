@@ -23,7 +23,8 @@ end
     ρi, ui, vi, wi, pi = Wi[1], Wi[2], Wi[3], Wi[4], Wi[5]
     ai = sqrt(gas.γ * pi / ρi)
     qn_i = ui * n[1] + vi * n[2] + wi * n[3]
-    R_minus = qn_i - T(2) * gas.inv_γm1 * ai
+    # Outgoing characteristic λ = qn + a > 0 carries R+ from interior to subsonic inlet.
+    R_plus = qn_i + T(2) * gas.inv_γm1 * ai
 
     d = bc.direction_method == "normal_to_patch" ? -n : SVector{3, T}(bc.direction_vector)
     cos_θ = max(-(d[1] * n[1] + d[2] * n[2] + d[3] * n[3]), T(1.0e-6))
@@ -31,11 +32,14 @@ end
     a02 = T(gas.γ * gas.R * bc.total_temperature)
     a0 = sqrt(a02)
     denom = gas.γm1 * cos_θ^2 + T(2)
-    radicand = max((denom * a02) / (gas.γm1 * R_minus^2) - T(0.5) * gas.γm1, T(1.0e-12))
-    ab = (-R_minus * gas.γm1 / denom) * (one(T) + cos_θ * sqrt(radicand))
+    radicand = max(
+        gas.γm1 * (denom * a02 - T(0.5) * gas.γm1^2 * R_plus^2),
+        T(1.0e-12) * a02
+    )
+    ab = min((gas.γm1 * R_plus + cos_θ * sqrt(radicand)) / denom, a0)
 
     # Linear velocity magnitude recovery avoids sqrt(0) AD singularity at u = 0.
-    ub_mag = max((-R_minus - T(2) * gas.inv_γm1 * ab) / cos_θ, zero(T))
+    ub_mag = max((T(2) * gas.inv_γm1 * ab - R_plus) / cos_θ, zero(T))
     Tratio = (ab / a0)^2
     Tb = T(bc.total_temperature) * Tratio
     pb = T(bc.total_pressure) * Tratio^(gas.γ * gas.inv_γm1)
