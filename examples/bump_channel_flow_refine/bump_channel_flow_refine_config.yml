@@ -1,0 +1,138 @@
+metadata:
+  name: bump_channel_flow_refine
+  description: Bump channel flow simulation configuration
+
+mesh:
+  zones:
+    - name: fluid_domain
+      mesh_file: ./bump_channel_flow_refine_mesh.cgns
+      mesh_reader: StarCGNS
+      unit: m
+  interfaces:
+    - name: periodic_interface
+      type: translational_periodic
+      pitch: auto
+      patch_pair:
+      - zone: fluid_domain
+        patch_name: ["FlowDomain.PeriodicHigh"]
+      - zone: fluid_domain
+        patch_name: ["FlowDomain.PeriodicLow"]
+
+physics:
+  equation_type: Euler
+  fluid: air_ideal
+  reference_state:
+    method: auto
+  accuracy_order: 2
+  gradient:
+    type: wlsq
+    weighted: true
+    weight_power: 1.0
+    solver: qr
+  flux: HLLC
+  limiter:
+    type: Nishikawa_R3
+    properties:
+      K: 1.0
+      epsilon_floor: 1e-30
+  boundary_conditions:
+  - name: inlet
+    type: inlet
+    patch_name: ["FlowDomain.Inlet"]
+    properties:
+      total_pressure: 101325
+      total_temperature: 300
+      velocity_direction:
+        method: normal_to_patch
+  - name: outlet
+    type: outlet
+    patch_name: ["FlowDomain.Outlet"]
+    properties:
+      static_pressure: 70e3
+      backflow_temperature: 288.15
+      # pressure_mode: uniform
+      pressure_mode: average
+  - name: wall
+    type: slip_wall
+    patch_name: ["FlowDomain.Wall", "FlowDomain.Wall_bump"]
+  initial_conditions:
+    method: uniform
+    properties:
+      velocity: [0, 0, 0]
+      pressure: 101325
+      temperature: 300
+
+solver:
+  parallel:
+    processes: 4
+  linear_solver:
+    backend: Julia_native # further PETSc
+    solver: GMRES
+    restart: 50
+    preconditioner:
+      type: ILU
+      fillin_level: 0
+      RAS_overlap: 0
+    convergence_criteria:
+      # Alternative: method: const_relative_residual_drop (value: 1e-4)
+      method: eisenstat_walker
+      eta_init: 0.1
+      eta_max: 0.1
+      eta_min: 1e-6
+      gamma: 0.9
+      alpha: 1.5
+    max_iterations: 200
+  nonlinear_solver:
+    ptc:
+      method: switched_evolution_relaxation
+      CFL_init: 0.5
+      CFL_min: 0.1
+      CFL_max: 1e6
+      beta: 1.0
+      shrink_on_failure: 0.5
+      max_growth_factor: 3.0
+    line_search:
+      method: backtracking
+      alpha_init: 1.0
+      alpha_min: 1e-4
+      shrink: 0.5
+      max_steps: 10
+      c1: 1e-4
+      mu_rise: 1.5
+      cfl_ref: 10.0
+      nonmonotone_window: 5
+      max_rel_change: 0.5
+      use_quadratic_model: true
+      quadratic_safeguard: [0.1, 0.5]
+    preconditioner_lagging:
+      # Alternatives: method: fixed_interval (interval: 5) | method: none
+      method: adaptive
+      max_interval: 10
+      gmres_ratio_threshold: 1.5
+      gmres_abs_threshold: 40
+      cfl_ratio_threshold: 2.0
+    first_order_startup:
+      enabled: true
+      max_iterations: 40
+      residual_threshold: 1e-2
+      cfl_max: 50.0
+      cfl_after_switch: 1.0
+    limiter_freezing:
+      # Enable (true) if strong-shock 1-ring min/max switching limits late nonlinear convergence near 1e-4
+      enabled: false
+      residual_threshold: 1e-4
+      min_iterations: 30
+    convergence_criteria:
+      method: const_relative_residual_drop
+      value: 1e-10
+    max_iterations: 2000
+
+output:
+  directory: ./output
+  vtk_prefix: bump_channel_flow_refine
+  write_vtk: true
+  log_file: solver.log
+  history_file: residuals.csv
+  print_interval: 1
+  header_interval: 50
+  terminal_plot: true
