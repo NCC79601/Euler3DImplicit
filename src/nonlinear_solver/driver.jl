@@ -203,6 +203,9 @@ function run_simulation(
 
     is_root = comm == MPI.COMM_NULL || MPI.Comm_rank(comm) == 0
     n_ranks = comm == MPI.COMM_NULL ? 1 : MPI.Comm_size(comm)
+    if n_ranks > 1
+        LinearAlgebra.BLAS.set_num_threads(1)
+    end
     logger = ResidualLogger(eff_cfg, comm; print_stdout = print_stdout)
 
     if eff_cfg.solver.parallel.processes > 1 && n_ranks == 1

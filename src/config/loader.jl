@@ -233,6 +233,16 @@ function validate_config(cfg::SimulationConfig)
     lf.min_iterations >= 0 ||
         throw(ConfigError("`limiter_freezing.min_iterations` must be >= 0."))
 
+    fs = sol.nonlinear_solver.first_order_startup
+    fs.max_iterations >= 0 ||
+        throw(ConfigError("`first_order_startup.max_iterations` must be >= 0."))
+    fs.residual_threshold > 0.0 ||
+        throw(ConfigError("`first_order_startup.residual_threshold` must be > 0."))
+    fs.cfl_max > 0.0 ||
+        throw(ConfigError("`first_order_startup.cfl_max` must be > 0."))
+    fs.cfl_after_switch > 0.0 ||
+        throw(ConfigError("`first_order_startup.cfl_after_switch` must be > 0."))
+
     sol.nonlinear_solver.max_iterations >= 1 ||
         throw(ConfigError("Nonlinear solver max_iterations must be >= 1."))
     cfg.output.print_interval >= 1 ||

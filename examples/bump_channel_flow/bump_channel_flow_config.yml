@@ -73,9 +73,12 @@ solver:
       fillin_level: 0
       RAS_overlap: 0
     convergence_criteria:
-      # Alternative: method: eisenstat_walker (eta_init: 0.1, eta_max: 0.1, eta_min: 1e-6, gamma: 0.9, alpha: 2.0)
-      method: const_relative_residual_drop
-      value: 1e-4
+      method: eisenstat_walker
+      eta_init: 0.1
+      eta_max: 0.1
+      eta_min: 1e-6
+      gamma: 0.9
+      alpha: 1.5
     max_iterations: 1000
   nonlinear_solver:
     ptc:
@@ -100,9 +103,18 @@ solver:
       use_quadratic_model: true
       quadratic_safeguard: [0.1, 0.5]
     preconditioner_lagging:
-      # Alternatives: method: adaptive (max_interval: 10, gmres_ratio_threshold: 1.5, gmres_abs_threshold: 40, cfl_ratio_threshold: 2.0)
-      #               method: fixed_interval (interval: 5)
-      method: none
+      # Alternatives: method: fixed_interval (interval: 5) | method: none
+      method: adaptive
+      max_interval: 10
+      gmres_ratio_threshold: 1.5
+      gmres_abs_threshold: 40
+      cfl_ratio_threshold: 2.0
+    first_order_startup:
+      enabled: true
+      max_iterations: 30
+      residual_threshold: 1e-2
+      cfl_max: 50.0
+      cfl_after_switch: 1.0
     limiter_freezing:
       enabled: false
       residual_threshold: 1e-4

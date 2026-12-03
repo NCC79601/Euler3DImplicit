@@ -108,22 +108,24 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
             @test mem.rss_max_mib > 0.0
             e0 = NonlinearHistoryEntry(
                 0, 0.5, 1.0, 1.0, eq0, ones(SVector{5, Float64}),
-                0.0, 0, 0, false, false, 0.01,
+                0.0, 0, 0, false, false, 0.01, 0.0,
                 mem.rss_max_mib, mem.rss_total_mib, mem.heap_total_mib
             )
             e1 = NonlinearHistoryEntry(
                 1, 0.5, 0.1, 0.1, 0.1 .* eq0, 0.1 .* ones(SVector{5, Float64}),
-                1.0, 5, 6, true, false, 0.05,
+                1.0, 5, 6, true, false, 0.05, 0.04,
                 mem.rss_max_mib, mem.rss_total_mib, mem.heap_total_mib
             )
             e2 = NonlinearHistoryEntry(
                 2, 5.0, 1.0e-11, 1.0e-11, 1.0e-11 .* eq0,
-                1.0e-11 .* ones(SVector{5, Float64}), 1.0, 8, 9, true, true, 0.09,
+                1.0e-11 .* ones(SVector{5, Float64}), 1.0, 8, 9, true, true, 0.09, 0.04,
                 mem.rss_max_mib, mem.rss_total_mib, mem.heap_total_mib
             )
             Euler3DImplicit.log_step!(logger, e0)
             Euler3DImplicit.log_step!(logger, e1)
             Euler3DImplicit.log_step!(logger, e2)
+            Euler3DImplicit.log_info!(logger, "Stage info test message")
+            Euler3DImplicit.log_warn!(logger, "Stage warn test message")
             res = NonlinearSolveResult(
                 true, 2, 5.0, 1.0, eq0, 1.0e-11, 1.0e-11,
                 1.0e-11 .* eq0, 13, 15, 2, 0.09, mem.rss_max_mib, mem.rss_total_mib, [
@@ -135,10 +137,14 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
             @test isfile(out_cfg.history_file)
             @test isfile(joinpath(tmp, "run_meta.json"))
             log_txt = read(out_cfg.log_file, String)
-            # header_interval = 2 repeats table header cleanly
-            @test count("Rel_momX", log_txt) >= 2
+            # header_interval = 2 repeats streamlined table header with Step(s)
+            @test count("Step(s)", log_txt) >= 2
+            @test !occursin("Rel_momX", log_txt)
+            @test occursin("[Info] Stage info test message", log_txt)
+            @test occursin("[Warn] Stage warn test message", log_txt)
             csv_lines = readlines(out_cfg.history_file)
             @test length(csv_lines) == 4
+            @test occursin("step_time_s", csv_lines[1])
             @test occursin("rss_total_mib", csv_lines[1])
             meta_txt = read(joinpath(tmp, "run_meta.json"), String)
             @test occursin("CONVERGED", meta_txt)

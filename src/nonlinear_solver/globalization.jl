@@ -190,7 +190,8 @@ function line_search!(
         ::Float64,
         ls::AbstractLineSearchConfig,
         ::MPI.Comm = MPI.COMM_NULL;
-        freeze_limiter::Bool = false
+        freeze_limiter::Bool = false,
+        order::Int = 2
 )::LineSearchResult where {T}
     error("Line search strategy $(typeof(ls)) is not implemented yet.")
 end
@@ -199,6 +200,7 @@ end
     line_search!(
         U_try, R_try, U, ΔU, disc, ws, norm_R_curr, norm_R_ref, cfl, ls, comm;
         freeze_limiter = false,
+        order = disc.accuracy_order,
     ) -> LineSearchResult
 
 Perform Zhang-Hager non-monotone positivity- and relative-update-constrained backtracking
@@ -217,7 +219,8 @@ function line_search!(
         cfl::Float64,
         ls::BacktrackingLineSearchConfig,
         comm::MPI.Comm = MPI.COMM_NULL;
-        freeze_limiter::Bool = false
+        freeze_limiter::Bool = false,
+        order::Int = disc.accuracy_order
 )::LineSearchResult where {T}
     n_owned = disc.n_owned
     μ_eff = _smooth_rise_factor(ls, cfl)
@@ -237,7 +240,10 @@ function line_search!(
         end
 
         if check_state_update(U_try, U, n_owned, disc.gas, ls.max_rel_change, comm)
-            compute_residual!(R_try, U_try, disc, ws, comm; freeze_limiter = freeze_limiter)
+            compute_residual!(
+                R_try, U_try, disc, ws, comm;
+                freeze_limiter = freeze_limiter, order = order
+            )
             n_evals += 1
             norm_try, eq_try = compute_residual_norms(R_try, n_owned, comm)
             # Apply the low-CFL rise envelope only to the current residual norm; never inflate
@@ -293,10 +299,11 @@ function line_search!(
         ::Int,
         ls::AbstractLineSearchConfig,
         comm::MPI.Comm = MPI.COMM_NULL;
-        freeze_limiter::Bool = false
+        freeze_limiter::Bool = false,
+        order::Int = disc.accuracy_order
 )::LineSearchResult where {T}
     return line_search!(
         U_try, R_try, U, ΔU, disc, ws, norm_R_curr, norm_R_curr, cfl, ls, comm;
-        freeze_limiter = freeze_limiter
+        freeze_limiter = freeze_limiter, order = order
     )
 end

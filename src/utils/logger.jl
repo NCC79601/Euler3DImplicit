@@ -17,6 +17,7 @@ struct NonlinearHistoryEntry
     pc_rebuilt::Bool
     limiter_frozen::Bool
     wall_time_s::Float64
+    step_time_s::Float64
     rss_max_mib::Float64
     rss_total_mib::Float64
     heap_total_mib::Float64
@@ -127,7 +128,7 @@ function ResidualLogger(
                 csv_io,
                 "iter,cfl,norm_R,rel_R,norm_rho,norm_rhou,norm_rhov,norm_rhow,norm_rhoE," *
                 "rel_rho,rel_rhou,rel_rhov,rel_rhow,rel_rhoE,alpha,gmres_iters,jvp_evals," *
-                "pc_rebuilt,limiter_frozen,wall_time_s,rss_max_mib,rss_total_mib,heap_total_mib"
+                "pc_rebuilt,limiter_frozen,wall_time_s,step_time_s,rss_max_mib,rss_total_mib,heap_total_mib"
             )
             flush(csv_io)
         end
@@ -193,8 +194,8 @@ function log_warn!(logger::ResidualLogger, msg::AbstractString)
     return nothing
 end
 
-const _TABLE_HEADER = " Iter |     CFL    |  ||R||_2   |  Rel ||R|| |  Rel_rho   | Rel_momX  | Rel_momZ  |  alpha  | GMRES |  JVP  | PC | RSS(MB) |  Time(s)"
-const _TABLE_SEP = repeat("-", 130)
+const _TABLE_HEADER = " Iter |     CFL    |  ||R||_2   |  Rel ||R|| |  alpha  | GMRES |  JVP  | PC | RSS(MB) |  Time(s) | Step(s)"
+const _TABLE_SEP = repeat("-", length(_TABLE_HEADER) + 1)
 
 function _print_table_header!(logger::ResidualLogger)
     _emit_line(logger, _TABLE_SEP)
@@ -257,7 +258,7 @@ function log_step!(
 
     if logger.csv_io !== nothing
         @printf(logger.csv_io,
-            "%d,%.10e,%.10e,%.10e,%.10e,%.10e,%.10e,%.10e,%.10e,%.10e,%.10e,%.10e,%.10e,%.10e,%.8e,%d,%d,%d,%d,%.6f,%.2f,%.2f,%.2f\n",
+            "%d,%.10e,%.10e,%.10e,%.10e,%.10e,%.10e,%.10e,%.10e,%.10e,%.10e,%.10e,%.10e,%.10e,%.8e,%d,%d,%d,%d,%.6f,%.6f,%.2f,%.2f,%.2f\n",
             entry.iter,
             entry.cfl,
             entry.norm_R,
@@ -278,6 +279,7 @@ function log_step!(
             entry.pc_rebuilt ? 1 : 0,
             entry.limiter_frozen ? 1 : 0,
             entry.wall_time_s,
+            entry.step_time_s,
             entry.rss_max_mib,
             entry.rss_total_mib,
             entry.heap_total_mib)
@@ -290,20 +292,18 @@ function log_step!(
             _print_table_header!(logger)
         end
         pc_flag = entry.pc_rebuilt ? "Y" : "-"
-        msg = @sprintf("%5d | %10.3e | %10.3e | %10.3e | %10.3e | %9.2e | %9.2e | %7.4f | %5d | %5d | %2s | %7.1f | %7.2f",
+        msg = @sprintf("%5d | %10.3e | %10.3e | %10.3e | %7.4f | %5d | %5d | %2s | %7.1f | %8.2f | %7.2f",
             entry.iter,
             entry.cfl,
             entry.norm_R,
             entry.rel_R,
-            entry.eq_rel[1],
-            entry.eq_rel[2],
-            entry.eq_rel[4],
             entry.α,
             entry.gmres_iters,
             entry.jvp_evals,
             pc_flag,
             entry.rss_total_mib,
-            entry.wall_time_s)
+            entry.wall_time_s,
+            entry.step_time_s)
         _emit_line(logger, msg)
         logger.printed_rows += 1
     end

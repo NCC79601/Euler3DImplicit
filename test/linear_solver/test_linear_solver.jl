@@ -289,6 +289,20 @@ end
         @test res_prec.rel_residual < 1.0e-7
         @test res_prec.n_iters < res_noprec.n_iters
 
+        # Verify reusable KrylovGmresWorkspace matches fresh allocations across calls
+        lin_ws = KrylovGmresWorkspace(op_prec, cfg.solver.linear_solver)
+        ΔU_ws1 = zeros(Float64, 5, disc.n_owned)
+        ΔU_ws2 = zeros(Float64, 5, disc.n_owned)
+        res_ws1 = solve_linear_system!(
+            ΔU_ws1, op_prec, R2, cfg; rtol = 1.0e-8, lin_ws = lin_ws
+        )
+        res_ws2 = solve_linear_system!(
+            ΔU_ws2, op_prec, 0.5 .* R2, cfg; rtol = 1.0e-8, lin_ws = lin_ws
+        )
+        @test res_ws1.converged && res_ws2.converged
+        @test ΔU_ws1 ≈ ΔU_prec atol = 1.0e-12
+        @test ΔU_ws2 ≈ 0.5 .* ΔU_prec atol = 1.0e-10
+
         # Verify unpreconditioned residual ‖A ΔU + R₂‖ / ‖R₂‖ directly
         w_chk = compute_jvp!(similar(v), op_prec, vec(ΔU_prec); apply_prec = false)
         true_rel = norm(w_chk .+ vec(R2)) / norm(vec(R2))

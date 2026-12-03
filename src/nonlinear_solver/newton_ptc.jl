@@ -118,6 +118,7 @@ function solve_steady!(
     ptc = nonlin.ptc
     ls_cfg = nonlin.line_search
     freeze_cfg = nonlin.limiter_freezing
+    startup_cfg = nonlin.first_order_startup
 
     R = zeros(T, 5, n_owned)
     R_try = zeros(T, 5, n_owned)
@@ -126,10 +127,34 @@ function solve_steady!(
     Δτ = Vector{T}(undef, n_owned)
 
     halo_exchange!(U, disc.halo_plan, comm)
-    compute_residual!(R, U, disc, ws, comm; freeze_limiter = false)
-    norm_R, eq_norms = compute_residual_norms(R, n_owned, comm)
-    norm_R0 = max(norm_R, 1.0e-30)
-    eq_ref = compute_eq_ref_scales(eq_norms, norm_R0)
+    compute_residual!(
+        R, U, disc, ws, comm; freeze_limiter = false, order = disc.accuracy_order
+    )
+    norm_R_final0, eq_norms_final0 = compute_residual_norms(R, n_owned, comm)
+    norm_R0_final = max(norm_R_final0, 1.0e-30)
+    eq_ref_final = compute_eq_ref_scales(eq_norms_final0, norm_R0_final)
+
+    in_startup = startup_cfg.enabled && disc.accuracy_order == 2 &&
+                 startup_cfg.max_iterations > 0
+    current_order = in_startup ? 1 : disc.accuracy_order
+
+    if in_startup
+        compute_residual!(R, U, disc, ws, comm; freeze_limiter = false, order = 1)
+        norm_R, eq_norms = compute_residual_norms(R, n_owned, comm)
+        norm_R0 = max(norm_R, 1.0e-30)
+        eq_ref = compute_eq_ref_scales(eq_norms, norm_R0)
+        logger !== nothing && log_info!(
+            logger,
+            @sprintf("Starting 1st-order warm-start (max_iters=%d, rel_tol=%.2e, max_CFL=%.1f).",
+                startup_cfg.max_iterations, startup_cfg.residual_threshold,
+                startup_cfg.cfl_max)
+        )
+    else
+        norm_R = norm_R_final0
+        eq_norms = eq_norms_final0
+        norm_R0 = norm_R0_final
+        eq_ref = eq_ref_final
+    end
 
     M = build_block_csr_pattern(disc.topo, n_owned)
     ilu = BlockILU0Preconditioner(M)
@@ -140,13 +165,15 @@ function solve_steady!(
         ws;
         prec = ilu,
         comm = comm,
-        order = disc.accuracy_order,
+        order = current_order,
         include_time_term = true,
         exchange_halo = true,
         freeze_limiter = false
     )
+    lin_ws = lin_cfg.backend isa JuliaNativeBackend ? KrylovGmresWorkspace(op, lin_cfg) :
+             nothing
 
-    cfl = initial_cfl(ptc)
+    cfl = in_startup ? min(initial_cfl(ptc), startup_cfg.cfl_max) : initial_cfl(ptc)
     last_build_iter = 0
     last_build_cfl = cfl
     baseline_gmres = 0
@@ -166,7 +193,8 @@ function solve_steady!(
     total_jvp = 0
     total_pc = 0
     n_iters = 0
-    converged = _nonlinear_converged(nonlin.convergence_criteria, norm_R, norm_R0)
+    converged = !in_startup &&
+                _nonlinear_converged(nonlin.convergence_criteria, norm_R, norm_R0_final)
 
     n_ranks = comm == MPI.COMM_NULL ? 1 : MPI.Comm_size(comm)
     n_dofs_glob = comm == MPI.COMM_NULL ? n_owned : MPI.Allreduce(n_owned, +, comm)
@@ -190,6 +218,7 @@ function solve_steady!(
         false,
         false,
         time() - t_start,
+        0.0,
         mem0.rss_max_mib,
         mem0.rss_total_mib,
         mem0.heap_total_mib
@@ -200,11 +229,13 @@ function solve_steady!(
     for iter in 1:(nonlin.max_iterations)
         converged && break
         n_iters = iter
+        t_iter_start = time()
 
-        if freeze_cfg.enabled && !limiter_frozen && disc.accuracy_order == 2 &&
+        if !in_startup && freeze_cfg.enabled && !limiter_frozen &&
+           disc.accuracy_order == 2 &&
            iter >= freeze_cfg.min_iterations &&
            (norm_R / norm_R0) <= freeze_cfg.residual_threshold
-            compute_residual!(R, U, disc, ws, comm; freeze_limiter = false)
+            compute_residual!(R, U, disc, ws, comm; freeze_limiter = false, order = 2)
             limiter_frozen = true
             op.freeze_limiter[] = true
             force_rebuild = true
@@ -253,7 +284,7 @@ function solve_steady!(
                 η_prev;
                 α_prev = α_prev
             )
-            lin_res = solve_linear_system!(ΔU, op, R, cfg; rtol = η_k)
+            lin_res = solve_linear_system!(ΔU, op, R, cfg; rtol = η_k, lin_ws = lin_ws)
             total_gmres += lin_res.n_iters
             total_jvp += lin_res.jvp_evals
             if rebuild
@@ -272,7 +303,8 @@ function solve_steady!(
                 cfl,
                 ls_cfg,
                 comm;
-                freeze_limiter = limiter_frozen
+                freeze_limiter = limiter_frozen,
+                order = current_order
             )
             if ls_res.accepted
                 accepted = true
@@ -304,7 +336,6 @@ function solve_steady!(
         zh_C = (η_zh * zh_Q * zh_C + norm_R) / zh_Q_new
         zh_Q = zh_Q_new
 
-        converged = _nonlinear_converged(nonlin.convergence_criteria, norm_R, norm_R0)
         mem = query_memory_mib(comm)
         peak_rss_max = max(peak_rss_max, mem.rss_max_mib)
         peak_rss_total = max(peak_rss_total, mem.rss_total_mib)
@@ -322,26 +353,55 @@ function solve_steady!(
             pc_rebuilt_any,
             limiter_frozen,
             time() - t_start,
+            time() - t_iter_start,
             mem.rss_max_mib,
             mem.rss_total_mib,
             mem.heap_total_mib
         )
         push!(history, entry)
-        logger !== nothing && log_step!(
-            logger,
-            entry;
-            force_print = converged || iter == nonlin.max_iterations
-        )
 
-        if !converged
-            cfl = lin_res.converged ?
-                  update_cfl(
-                ptc, cfl_used, norm_R, norm_R_prev;
-                α = ls_res.α, α_init = ls_cfg.α_init
-            ) :
-                  shrink_cfl(ptc, cfl_used)
-            if ls_res.α < 0.5 * ls_cfg.α_init
-                force_rebuild = true
+        if in_startup && (iter >= startup_cfg.max_iterations ||
+            (norm_R / norm_R0) <= startup_cfg.residual_threshold)
+            logger !== nothing && log_step!(logger, entry; force_print = true)
+            in_startup = false
+            current_order = 2
+            op.order[] = 2
+            compute_residual!(R, U, disc, ws, comm; freeze_limiter = false, order = 2)
+            norm_R, eq_norms = compute_residual_norms(R, n_owned, comm)
+            norm_R0 = norm_R0_final
+            eq_ref = eq_ref_final
+            norm_R_prev = norm_R
+            zh_Q = 1.0
+            zh_C = norm_R
+            η_prev = 0.0
+            α_prev = ls_cfg.α_init
+            cfl = clamp(startup_cfg.cfl_after_switch, ptc.cfl_min, ptc.cfl_max)
+            force_rebuild = true
+            converged = _nonlinear_converged(nonlin.convergence_criteria, norm_R, norm_R0)
+            logger !== nothing && log_info!(
+                logger,
+                @sprintf("Switched to 2nd-order at iter=%d (rel_R_2nd=%.3e, reset CFL=%.2e).",
+                    iter, norm_R / norm_R0, cfl)
+            )
+        else
+            converged = !in_startup &&
+                        _nonlinear_converged(nonlin.convergence_criteria, norm_R, norm_R0)
+            logger !== nothing && log_step!(
+                logger,
+                entry;
+                force_print = converged || iter == nonlin.max_iterations
+            )
+            if !converged
+                next_cfl = lin_res.converged ?
+                           update_cfl(
+                    ptc, cfl_used, norm_R, norm_R_prev;
+                    α = ls_res.α, α_init = ls_cfg.α_init
+                ) :
+                           shrink_cfl(ptc, cfl_used)
+                cfl = in_startup ? min(next_cfl, startup_cfg.cfl_max) : next_cfl
+                if ls_res.α < 0.5 * ls_cfg.α_init
+                    force_rebuild = true
+                end
             end
         end
     end

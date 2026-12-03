@@ -72,7 +72,11 @@ function main()
     end
     @info "Launching MPI simulation" ranks=np config=basename(opts.cfg_path)
     flush(stderr)
-    run(`$mpi_cmd -n $np $julia_exe $worker_args`)
+    cmd = `$mpi_cmd -n $np $julia_exe $worker_args`
+    if np > 1
+        cmd = addenv(cmd, "OPENBLAS_NUM_THREADS" => "1", "OMP_NUM_THREADS" => "1")
+    end
+    run(cmd)
     return nothing
 end
 

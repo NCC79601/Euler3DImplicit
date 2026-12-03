@@ -18,6 +18,38 @@ struct HaloPlan
     recv_ranks::Vector{Int}
     recv_indices::Vector{Vector{Int}}
     recv_shift_ids::Vector{Vector{Int}}
+    send_bufs::Vector{Vector{Float64}}
+    recv_bufs::Vector{Vector{Float64}}
+end
+
+function HaloPlan(
+        n_owned::Int,
+        n_local::Int,
+        pitches::Vector{SVector{3, Float64}},
+        local_src_indices::Vector{Int},
+        local_dst_indices::Vector{Int},
+        local_shift_ids::Vector{Int},
+        send_ranks::Vector{Int},
+        send_indices::Vector{Vector{Int}},
+        recv_ranks::Vector{Int},
+        recv_indices::Vector{Vector{Int}},
+        recv_shift_ids::Vector{Vector{Int}}
+)
+    return HaloPlan(
+        n_owned,
+        n_local,
+        pitches,
+        local_src_indices,
+        local_dst_indices,
+        local_shift_ids,
+        send_ranks,
+        send_indices,
+        recv_ranks,
+        recv_indices,
+        recv_shift_ids,
+        [Float64[] for _ in eachindex(send_ranks)],
+        [Float64[] for _ in eachindex(recv_ranks)]
+    )
 end
 
 """

@@ -38,7 +38,7 @@ struct JFNKLinearOperator{T <: AbstractFloat, SD <: SpatialDiscretization{T}, P}
     z_buf::Vector{T}
     prec::P
     comm::MPI.Comm
-    order::Int
+    order::Base.RefValue{Int}
     include_time_term::Bool
     exchange_halo::Bool
     freeze_limiter::Base.RefValue{Bool}
@@ -71,7 +71,7 @@ function JFNKLinearOperator(
         zeros(T, 5 * n_owned),
         prec,
         comm,
-        order,
+        Ref(order),
         include_time_term,
         exchange_halo,
         Ref(freeze_limiter),
@@ -128,7 +128,7 @@ function compute_jvp!(
         Const(op.disc),
         Duplicated(op.ws, op.dws),
         Const(op.comm),
-        Const(op.order),
+        Const(op.order[]),
         Const(op.exchange_halo),
         Const(freeze)
     )

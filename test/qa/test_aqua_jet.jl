@@ -73,6 +73,10 @@ using Euler3DImplicit: SMatrix, SVector, ldiv!
         JET.@test_opt factorize!(ilu_tiny, M_tiny)
         JET.@test_opt ldiv!(z_tiny, ilu_tiny, v_tiny)
         JET.@test_opt compute_forcing_term(EisenstatWalkerCriterion(0.5, 0.9, 0.9, 2.0), 1.0, 2.0, 0.5)
+        mv_a = MPIVector(v_tiny, Euler3DImplicit.MPI.COMM_NULL)
+        mv_b = MPIVector(z_tiny, Euler3DImplicit.MPI.COMM_NULL)
+        JET.@test_opt Euler3DImplicit.Krylov.kdot(length(v_tiny), mv_a, mv_b)
+        JET.@test_opt Euler3DImplicit.Krylov.kaxpy!(length(v_tiny), 2.0, mv_a, mv_b)
 
         # Sprint 5 hot kernels: SER CFL, Kelley quadratic step, residual norms & positivity
         ptc_cfg = SwitchedEvolutionRelaxationConfig(0.5, 0.1, 1.0e6, 1.0, 0.5, 10.0)

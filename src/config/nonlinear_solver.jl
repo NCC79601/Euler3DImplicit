@@ -205,3 +205,36 @@ function LimiterFreezingConfig(dict::AbstractDict)
     )
     return LimiterFreezingConfig(enabled, residual_threshold, min_iterations)
 end
+
+"""
+    FirstOrderStartupConfig
+
+Optional 1st-order spatial warm-start settings to establish flow and shock topology cleanly
+before switching to 2nd-order spatial accuracy.
+"""
+struct FirstOrderStartupConfig
+    enabled::Bool
+    max_iterations::Int
+    residual_threshold::Float64
+    cfl_max::Float64
+    cfl_after_switch::Float64
+end
+
+FirstOrderStartupConfig() = FirstOrderStartupConfig(false, 50, 1.0e-2, 50.0, 1.0)
+
+function FirstOrderStartupConfig(dict::AbstractDict)
+    enabled = _parse_bool(get(dict, "enabled", false), "first_order_startup.enabled")
+    max_iterations = parse_int(
+        get(dict, "max_iterations", 50), "first_order_startup.max_iterations"
+    )
+    residual_threshold = parse_float(
+        get(dict, "residual_threshold", 1.0e-2), "first_order_startup.residual_threshold"
+    )
+    cfl_max = parse_float(get(dict, "cfl_max", 50.0), "first_order_startup.cfl_max")
+    cfl_after_switch = parse_float(
+        get(dict, "cfl_after_switch", 1.0), "first_order_startup.cfl_after_switch"
+    )
+    return FirstOrderStartupConfig(
+        enabled, max_iterations, residual_threshold, cfl_max, cfl_after_switch
+    )
+end

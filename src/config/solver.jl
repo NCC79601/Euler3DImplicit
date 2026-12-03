@@ -154,6 +154,7 @@ struct NonlinearSolverConfig{
     line_search::LS
     preconditioner_lagging::LG
     limiter_freezing::LimiterFreezingConfig
+    first_order_startup::FirstOrderStartupConfig
     convergence_criteria::C
     max_iterations::Int
 end
@@ -171,7 +172,37 @@ function NonlinearSolverConfig(
         C <: AbstractConvergenceCriterion
 }
     return NonlinearSolverConfig(
-        ptc, line_search, lagging, LimiterFreezingConfig(), cc, max_iter
+        ptc,
+        line_search,
+        lagging,
+        LimiterFreezingConfig(),
+        FirstOrderStartupConfig(),
+        cc,
+        max_iter
+    )
+end
+
+function NonlinearSolverConfig(
+        ptc::PTC,
+        line_search::LS,
+        lagging::LG,
+        limiter_freezing::LimiterFreezingConfig,
+        cc::C,
+        max_iter::Int
+) where {
+        PTC <: AbstractPTCConfig,
+        LS <: AbstractLineSearchConfig,
+        LG <: AbstractPreconditionerLagging,
+        C <: AbstractConvergenceCriterion
+}
+    return NonlinearSolverConfig(
+        ptc,
+        line_search,
+        lagging,
+        limiter_freezing,
+        FirstOrderStartupConfig(),
+        cc,
+        max_iter
     )
 end
 
@@ -252,11 +283,22 @@ function NonlinearSolverConfig(dict::AbstractDict)
         throw(ConfigError("`solver.nonlinear_solver.limiter_freezing` must be a mapping."))
     end
 
+    raw_startup = get(dict, "first_order_startup", nothing)
+    first_order_startup = if raw_startup === nothing
+        FirstOrderStartupConfig()
+    elseif raw_startup isa AbstractDict
+        FirstOrderStartupConfig(raw_startup)
+    else
+        throw(ConfigError("`solver.nonlinear_solver.first_order_startup` must be a mapping."))
+    end
+
     max_iter = parse_int(
         get(dict, "max_iterations", 1000),
         "solver.nonlinear_solver.max_iterations"
     )
-    return NonlinearSolverConfig(ptc, line_search, lagging, limiter_freezing, cc, max_iter)
+    return NonlinearSolverConfig(
+        ptc, line_search, lagging, limiter_freezing, first_order_startup, cc, max_iter
+    )
 end
 
 """

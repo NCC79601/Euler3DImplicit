@@ -94,7 +94,8 @@ function load_run_data(run_dir::AbstractString)
     return (cols = cols, meta = meta)
 end
 
-function _series_traces(selected_runs, run_labels, series_keys, scale_mode, y_axis)
+function _series_traces(
+        selected_runs, run_labels, series_keys, scale_mode, y_axis, skip_iter0::Bool)
     palette = ("#0ea5e9", "#f97316", "#22c55e", "#a855f7", "#ef4444", "#eab308")
     dash_styles = ("solid", "dash", "dot", "dashdot")
     res_traces = Any[]
@@ -110,6 +111,13 @@ function _series_traces(selected_runs, run_labels, series_keys, scale_mode, y_ax
         rname = get(run_labels, rdir, basename(rdir))
         lstyle = dash_styles[mod1(r_idx, length(dash_styles))]
 
+        res_idx = if skip_iter0
+            pos_idx = findall(x -> x > 0.5, iters)
+            isempty(pos_idx) ? collect(eachindex(iters)) : pos_idx
+        else
+            collect(eachindex(iters))
+        end
+
         for (s_idx, skey) in enumerate(series_keys)
             col_name = if skey == "global"
                 scale_mode == "raw" ? "norm_R" : "rel_R"
@@ -120,8 +128,8 @@ function _series_traces(selected_runs, run_labels, series_keys, scale_mode, y_ax
             push!(
                 res_traces,
                 (
-                    x = iters,
-                    y = cols[col_name],
+                    x = iters[res_idx],
+                    y = cols[col_name][res_idx],
                     type = "scatter",
                     mode = "lines",
                     name = "$(rname) | $(skey)",
@@ -298,6 +306,12 @@ function build_dashboard_app(scan_root::AbstractString)
                             inline = true
                         ),
                         dcc_checklist(
+                            id = "skip-iter0",
+                            options = [(
+                                label = "Skip iter 0 (residual scaling)", value = "skip")],
+                            value = ["skip"]
+                        ),
+                        dcc_checklist(
                             id = "live-poll",
                             options = [(label = "Auto-refresh (2s)", value = "on")],
                             value = ["on"]
@@ -351,14 +365,16 @@ function build_dashboard_app(scan_root::AbstractString)
         Input("run-select", "value"),
         Input("series-select", "value"),
         Input("scale-mode", "value"),
-        Input("yaxis-mode", "value")
-    ) do _, sel_runs, sel_series, scale_mode, y_axis
+        Input("yaxis-mode", "value"),
+        Input("skip-iter0", "value")
+    ) do _, sel_runs, sel_series, scale_mode, y_axis, skip_val
         runs = discover_runs(scan_root)
         run_opts = [(label = relpath(r, scan_root), value = r) for r in runs]
         run_labels = Dict(r => relpath(r, scan_root) for r in runs)
         active = isempty(sel_runs) ? runs : [r for r in sel_runs if r in runs]
+        skip_iter0 = "skip" in skip_val
         res_f, cfl_f, gmres_f, mem_f = _series_traces(
-            active, run_labels, sel_series, scale_mode, y_axis)
+            active, run_labels, sel_series, scale_mode, y_axis, skip_iter0)
         tbl = _summary_rows(active, run_labels)
         return run_opts, res_f, cfl_f, gmres_f, mem_f, tbl
     end

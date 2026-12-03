@@ -65,13 +65,38 @@ function compute_forcing_term(
     error("Linear convergence criterion $(typeof(crit)) is not implemented yet.")
 end
 
+"""
+    KrylovGmresWorkspace{T<:AbstractFloat, WS}
+
+Reusable linear-solver buffer and `Krylov.GmresWorkspace` allocated once per steady solve
+to eliminate repeated multi-megabyte allocations and cross-rank GC pauses.
+"""
+struct KrylovGmresWorkspace{T <: AbstractFloat, WS}
+    b::MPIVector{T}
+    gmres_ws::WS
+end
+
+function KrylovGmresWorkspace(
+        op::JFNKLinearOperator{T},
+        lin::LinearSolverConfig
+) where {T <: AbstractFloat}
+    n_vec = 5 * op.disc.n_owned
+    b = MPIVector{T}(Vector{T}(undef, n_vec), op.comm)
+    b_empty = MPIVector{T}(T[], op.comm)
+    kc = Krylov.KrylovConstructor(b; vm_empty = b_empty)
+    mem = min(n_vec, lin.restart)
+    gmres_ws = Krylov.GmresWorkspace(kc; memory = mem)
+    return KrylovGmresWorkspace{T, typeof(gmres_ws)}(b, gmres_ws)
+end
+
 function _solve_linear_backend!(
         ::AbstractMatrix{T},
         ::JFNKLinearOperator{T},
         ::AbstractMatrix{T},
         ::LinearSolverConfig,
         backend::AbstractLinearSolverBackend,
-        ::Float64
+        ::Float64;
+        lin_ws = nothing
 ) where {T}
     error("Linear solver backend $(typeof(backend)) is not implemented yet.")
 end
@@ -82,7 +107,8 @@ function _solve_linear_backend!(
         R::AbstractMatrix{T},
         lin::LinearSolverConfig,
         ::JuliaNativeBackend,
-        tol::Float64
+        tol::Float64;
+        lin_ws::Union{Nothing, KrylovGmresWorkspace{T}} = nothing
 )::LinearSolveResult where {T}
     uppercase(lin.solver) == "GMRES" ||
         error("Linear solver \"$(lin.solver)\" is not implemented yet (use \"GMRES\").")
@@ -98,24 +124,21 @@ function _solve_linear_backend!(
     n_owned = op.disc.n_owned
     n_vec = 5 * n_owned
 
-    b_data = Vector{T}(undef, n_vec)
+    ws = lin_ws !== nothing ? lin_ws : KrylovGmresWorkspace(op, lin)
+    b = ws.b
+    gmres_ws = ws.gmres_ws
+    b_data = b.data
     @inbounds for i in 1:n_owned
         off = 5 * (i - 1)
         for q in 1:5
             b_data[off + q] = -R[q, i]
         end
     end
-    b = MPIVector{T}(b_data, op.comm)
     b_norm = Float64(norm(b))
     if b_norm == 0.0
         fill!(ΔU, zero(T))
         return LinearSolveResult(true, 0, 0.0, 0.0, 0)
     end
-
-    b_empty = MPIVector{T}(T[], op.comm)
-    kc = Krylov.KrylovConstructor(b; vm_empty = b_empty)
-    mem = min(n_vec, lin.restart)
-    gmres_ws = Krylov.GmresWorkspace(kc; memory = mem)
 
     op.eval_count[] = 0
     Krylov.gmres!(
@@ -165,6 +188,7 @@ end
         norm_R::Float64 = 1.0,
         norm_R_prev::Float64 = 0.0,
         η_prev::Float64 = 0.0,
+        lin_ws = nothing,
     ) -> LinearSolveResult
 
 Solve `(V/Δτ + ∂R/∂U) ΔU = -R` using the configured linear solver backend, with fused
@@ -178,10 +202,11 @@ function solve_linear_system!(
         rtol::Union{Nothing, Float64} = nothing,
         norm_R::Float64 = 1.0,
         norm_R_prev::Float64 = 0.0,
-        η_prev::Float64 = 0.0
+        η_prev::Float64 = 0.0,
+        lin_ws::Union{Nothing, KrylovGmresWorkspace{T}} = nothing
 )::LinearSolveResult where {T}
     lin = cfg.solver.linear_solver
     tol = rtol !== nothing ? rtol :
           compute_forcing_term(lin.convergence_criteria, norm_R, norm_R_prev, η_prev)
-    return _solve_linear_backend!(ΔU, op, R, lin, lin.backend, tol)
+    return _solve_linear_backend!(ΔU, op, R, lin, lin.backend, tol; lin_ws = lin_ws)
 end

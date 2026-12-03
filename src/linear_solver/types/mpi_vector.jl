@@ -42,10 +42,11 @@ function Base.fill!(x::MPIVector{T}, val) where {T}
 end
 
 @inline function _mpi_local_dot(n::Integer, x::Vector{T}, y::Vector{T})::T where {T}
-    if n == length(x) && n == length(y)
-        return dot(x, y)
+    s = zero(T)
+    @inbounds @simd for i in 1:n
+        s += x[i] * y[i]
     end
-    @inbounds return dot(view(x, 1:n), view(y, 1:n))
+    return s
 end
 
 @inline function _mpi_dot(
@@ -68,21 +69,36 @@ function LinearAlgebra.norm(x::MPIVector{T})::T where {T}
 end
 
 function LinearAlgebra.rmul!(x::MPIVector{T}, s::Number) where {T}
-    rmul!(x.data, T(s))
+    st = T(s)
+    xd = x.data
+    @inbounds @simd for i in eachindex(xd)
+        xd[i] *= st
+    end
     return x
 end
 
 function LinearAlgebra.axpy!(s::Number, x::MPIVector{T}, y::MPIVector{T}) where {T}
-    axpy!(T(s), x.data, y.data)
+    st = T(s)
+    xd = x.data
+    yd = y.data
+    @inbounds @simd for i in eachindex(yd)
+        yd[i] += st * xd[i]
+    end
     return y
 end
 
 function LinearAlgebra.axpby!(s::Number, x::MPIVector{T}, t::Number, y::MPIVector{T}) where {T}
-    axpby!(T(s), x.data, T(t), y.data)
+    st = T(s)
+    tt = T(t)
+    xd = x.data
+    yd = y.data
+    @inbounds @simd for i in eachindex(yd)
+        yd[i] = st * xd[i] + tt * yd[i]
+    end
     return y
 end
 
-# Krylov.jl primitive overrides for distributed MPI inner products and zero-alloc BLAS-like kernels.
+# Krylov.jl primitive overrides for distributed MPI inner products and zero-alloc SIMD kernels.
 Krylov.ktypeof(v::MPIVector) = typeof(v)
 
 @inline function Krylov.kdot(
@@ -97,8 +113,11 @@ end
     return sqrt(_mpi_dot(n, x.data, x.data, x.comm))
 end
 
-@inline function Krylov.kscal!(::Integer, s::T, x::MPIVector{T}) where {T <: AbstractFloat}
-    rmul!(x.data, s)
+@inline function Krylov.kscal!(n::Integer, s::T, x::MPIVector{T}) where {T <: AbstractFloat}
+    xd = x.data
+    @inbounds @simd for i in 1:n
+        xd[i] *= s
+    end
     return x
 end
 
@@ -116,21 +135,21 @@ end
 end
 
 @inline function Krylov.kscalcopy!(
-        ::Integer,
+        n::Integer,
         y::MPIVector{T},
         s::T,
         x::MPIVector{T}
 ) where {T <: AbstractFloat}
     yd = y.data
     xd = x.data
-    @inbounds for i in eachindex(yd)
+    @inbounds @simd for i in 1:n
         yd[i] = s * xd[i]
     end
     return y
 end
 
 @inline function Krylov.kdivcopy!(
-        ::Integer,
+        n::Integer,
         y::MPIVector{T},
         x::MPIVector{T},
         s::T
@@ -138,30 +157,38 @@ end
     inv_s = one(T) / s
     yd = y.data
     xd = x.data
-    @inbounds for i in eachindex(yd)
+    @inbounds @simd for i in 1:n
         yd[i] = xd[i] * inv_s
     end
     return y
 end
 
 @inline function Krylov.kaxpy!(
-        ::Integer,
+        n::Integer,
         s::T,
         x::MPIVector{T},
         y::MPIVector{T}
 ) where {T <: AbstractFloat}
-    axpy!(s, x.data, y.data)
+    xd = x.data
+    yd = y.data
+    @inbounds @simd for i in 1:n
+        yd[i] += s * xd[i]
+    end
     return y
 end
 
 @inline function Krylov.kaxpby!(
-        ::Integer,
+        n::Integer,
         s::T,
         x::MPIVector{T},
         t::T,
         y::MPIVector{T}
 ) where {T <: AbstractFloat}
-    axpby!(s, x.data, t, y.data)
+    xd = x.data
+    yd = y.data
+    @inbounds @simd for i in 1:n
+        yd[i] = s * xd[i] + t * yd[i]
+    end
     return y
 end
 

@@ -338,9 +338,11 @@ end
         comm::MPI.Comm=MPI.COMM_NULL;
         exchange_halo::Bool=true,
         freeze_limiter::Bool=false,
+        order::Int=disc.accuracy_order,
     )
 
-Dispatch to 1st-order or 2nd-order residual assembly according to `disc.accuracy_order`.
+Dispatch to 1st-order or 2nd-order residual assembly according to `order` (defaults to
+`disc.accuracy_order`).
 """
 function compute_residual!(
         R::AbstractMatrix{T},
@@ -349,15 +351,16 @@ function compute_residual!(
         ws::ResidualWorkspace{T},
         comm::MPI.Comm = MPI.COMM_NULL;
         exchange_halo::Bool = true,
-        freeze_limiter::Bool = false
+        freeze_limiter::Bool = false,
+        order::Int = disc.accuracy_order
 ) where {T}
-    if disc.accuracy_order == 1
+    if order == 1
         return compute_residual_1st!(R, U, disc, ws, comm; exchange_halo = exchange_halo)
-    elseif disc.accuracy_order == 2
+    elseif order == 2
         return compute_residual_2nd!(
             R, U, disc, ws, comm; exchange_halo = exchange_halo,
             freeze_limiter = freeze_limiter
         )
     end
-    error("Unsupported accuracy_order $(disc.accuracy_order).")
+    error("Unsupported accuracy_order $(order).")
 end

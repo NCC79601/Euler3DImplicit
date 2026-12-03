@@ -97,8 +97,10 @@ end
         @test cfg.solver.linear_solver.preconditioner isa ILUPreconditionerConfig
         @test cfg.solver.linear_solver.preconditioner.fillin_level == 0
         @test cfg.solver.linear_solver.preconditioner.ras_overlap == 0
-        @test cfg.solver.linear_solver.convergence_criteria isa ConstRelativeResidualDrop
-        @test cfg.solver.linear_solver.convergence_criteria.value ≈ 1.0e-4
+        @test cfg.solver.linear_solver.convergence_criteria isa EisenstatWalkerCriterion
+        @test cfg.solver.linear_solver.convergence_criteria.η_init ≈ 0.1
+        @test cfg.solver.linear_solver.convergence_criteria.η_max ≈ 0.1
+        @test cfg.solver.linear_solver.convergence_criteria.η_min ≈ 1.0e-6
         @test cfg.solver.nonlinear_solver.ptc isa SwitchedEvolutionRelaxationConfig
         @test cfg.solver.nonlinear_solver.ptc.cfl_init ≈ 0.5
         @test cfg.solver.nonlinear_solver.ptc.cfl_max ≈ 1.0e6
@@ -108,7 +110,10 @@ end
         @test cfg.solver.nonlinear_solver.line_search.cfl_ref ≈ 10.0
         @test cfg.solver.nonlinear_solver.line_search.nonmonotone_window == 5
         @test cfg.solver.nonlinear_solver.line_search.max_rel_change ≈ 0.5
-        @test cfg.solver.nonlinear_solver.preconditioner_lagging isa NoLagging
+        @test cfg.solver.nonlinear_solver.preconditioner_lagging isa AdaptiveLagging
+        @test cfg.solver.nonlinear_solver.first_order_startup.enabled == true
+        @test cfg.solver.nonlinear_solver.first_order_startup.max_iterations == 30
+        @test cfg.solver.nonlinear_solver.first_order_startup.cfl_max ≈ 50.0
         @test !cfg.solver.nonlinear_solver.limiter_freezing.enabled
         @test cfg.solver.nonlinear_solver.convergence_criteria.value ≈ 1.0e-10
         @test cfg.output.write_vtk == true
@@ -143,6 +148,16 @@ end
         lf = LimiterFreezingConfig(Dict(
             "enabled" => true, "residual_threshold" => 1e-4, "min_iterations" => 15))
         @test lf.enabled && lf.residual_threshold ≈ 1e-4 && lf.min_iterations == 15
+
+        fs_def = FirstOrderStartupConfig()
+        @test !fs_def.enabled && fs_def.max_iterations == 50
+        fs = FirstOrderStartupConfig(Dict(
+            "enabled" => true, "max_iterations" => 25,
+            "residual_threshold" => 2e-2, "cfl_max" => 30.0, "cfl_after_switch" => 1.5
+        ))
+        @test fs.enabled && fs.max_iterations == 25 &&
+              fs.residual_threshold ≈ 2.0e-2 && fs.cfl_max ≈ 30.0 &&
+              fs.cfl_after_switch ≈ 1.5
     end
 
     @testset "Validation & Error Reporting" begin
