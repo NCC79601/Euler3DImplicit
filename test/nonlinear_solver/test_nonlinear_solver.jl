@@ -151,6 +151,43 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
             braille = render_braille_residual_plot(res.history)
             @test occursin("Convergence Curve", braille)
         end
+
+        mktempdir() do tmp_div
+            out_div = OutputConfig(
+                tmp_div,
+                "div_case",
+                false,
+                joinpath(tmp_div, "solver.log"),
+                joinpath(tmp_div, "residuals.csv"),
+                1,
+                50,
+                false
+            )
+            cfg_div = SimulationConfig(
+                base_cfg.metadata, base_cfg.mesh, base_cfg.physics, base_cfg.solver, out_div
+            )
+            logger_div = ResidualLogger(cfg_div, MPI.COMM_NULL; print_stdout = false)
+            Euler3DImplicit.log_header!(logger_div, 1, 100)
+            eq0 = SVector(1.0, 0.5, 0.2, 0.1, 2.0)
+            mem = query_memory_mib(MPI.COMM_NULL)
+            ediv = NonlinearHistoryEntry(
+                1, 0.5, 2.0e3, 2.0e3, 2.0e3 .* eq0, 2.0e3 .* ones(SVector{5, Float64}),
+                1.0, 3, 3, true, false, 0.02, 0.02,
+                mem.rss_max_mib, mem.rss_total_mib, mem.heap_total_mib
+            )
+            Euler3DImplicit.log_step!(logger_div, ediv)
+            res_div = NonlinearSolveResult(
+                false, 1, 0.5, 1.0, eq0, 2.0e3, 2.0e3, 2.0e3 .* eq0,
+                3, 3, 1, 0.02, mem.rss_max_mib, mem.rss_total_mib, [ediv],
+                :diverged, "Relative residual exceeded divergence threshold"
+            )
+            Euler3DImplicit.finalize_logger!(logger_div, res_div)
+            log_div_txt = read(out_div.log_file, String)
+            @test occursin("Failed (DIVERGED)", log_div_txt)
+            @test occursin("[Warn] Solver DIVERGED", log_div_txt)
+            meta_div_txt = read(joinpath(tmp_div, "run_meta.json"), String)
+            @test occursin("DIVERGED", meta_div_txt)
+        end
     end
 
     @testset "Line Search & End-to-End Serial bump_channel_flow" begin
@@ -191,6 +228,14 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
                 res.final_norm_R, res.final_norm_R, 1.0, ls_bad
             )
             @test !ls_out.accepted
+
+            U_init = Matrix{Float64}(undef, 5, sim.dmesh.n_local)
+            initialize_flow!(U_init, cfg, sim.disc)
+            div_out = solve_steady!(
+                U_init, sim.disc, ws, cfg, MPI.COMM_NULL;
+                divergence_ratio = 0.01
+            )
+            @test !div_out.converged && div_out.status == :diverged && div_out.n_iters == 1
         end
     end
 end

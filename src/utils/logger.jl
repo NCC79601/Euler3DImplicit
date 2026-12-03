@@ -44,6 +44,48 @@ struct NonlinearSolveResult
     peak_rss_max_mib::Float64
     peak_rss_total_mib::Float64
     history::Vector{NonlinearHistoryEntry}
+    status::Symbol
+    termination_reason::String
+end
+
+function NonlinearSolveResult(
+        converged::Bool,
+        n_iters::Int,
+        final_cfl::Float64,
+        norm_R0::Float64,
+        eq_ref_scales::SVector{5, Float64},
+        final_norm_R::Float64,
+        final_rel_R::Float64,
+        final_eq_norms::SVector{5, Float64},
+        total_gmres_iters::Int,
+        total_jvp_evals::Int,
+        total_pc_rebuilds::Int,
+        wall_time_s::Float64,
+        peak_rss_max_mib::Float64,
+        peak_rss_total_mib::Float64,
+        history::Vector{NonlinearHistoryEntry}
+)
+    status = converged ? :converged : :max_iterations
+    reason = converged ? "Converged" : "Stopped"
+    return NonlinearSolveResult(
+        converged,
+        n_iters,
+        final_cfl,
+        norm_R0,
+        eq_ref_scales,
+        final_norm_R,
+        final_rel_R,
+        final_eq_norms,
+        total_gmres_iters,
+        total_jvp_evals,
+        total_pc_rebuilds,
+        wall_time_s,
+        peak_rss_max_mib,
+        peak_rss_total_mib,
+        history,
+        status,
+        reason
+    )
 end
 
 """
@@ -316,23 +358,46 @@ end
 
 function finalize_logger!(logger::ResidualLogger, result::NonlinearSolveResult)
     logger.is_root || return nothing
-    status = result.converged ? "CONVERGED" : "STOPPED"
+    status_label, meta_status = if result.status == :converged || result.converged
+        "Finished (CONVERGED)", "CONVERGED"
+    elseif result.status == :diverged
+        "Failed (DIVERGED)", "DIVERGED"
+    else
+        "Finished (STOPPED - max_iterations)", "STOPPED"
+    end
+
     _emit_line(logger, _TABLE_SEP)
-    _emit_line(
-        logger,
-        @sprintf("Finished (%s): iters=%d, rel_R=%.3e, final_CFL=%.3e, total_GMRES=%d, total_JVP=%d, PC_rebuilds=%d, peak_RSS_total=%.1f MiB (max_rank=%.1f MiB), wall=%.2fs",
-            status,
-            result.n_iters,
-            result.final_rel_R,
-            result.final_cfl,
-            result.total_gmres_iters,
-            result.total_jvp_evals,
-            result.total_pc_rebuilds,
-            result.peak_rss_total_mib,
-            result.peak_rss_max_mib,
-            result.wall_time_s)
-    )
-    !isempty(logger.history) && _write_run_meta(logger, status, logger.history[end])
+    summary_base = @sprintf("%s: iters=%d, rel_R=%.3e, final_CFL=%.3e, total_GMRES=%d, total_JVP=%d, PC_rebuilds=%d, peak_RSS_total=%.1f MiB (max_rank=%.1f MiB), wall=%.2fs",
+        status_label,
+        result.n_iters,
+        result.final_rel_R,
+        result.final_cfl,
+        result.total_gmres_iters,
+        result.total_jvp_evals,
+        result.total_pc_rebuilds,
+        result.peak_rss_total_mib,
+        result.peak_rss_max_mib,
+        result.wall_time_s)
+    if result.status == :diverged && !isempty(result.termination_reason)
+        _emit_line(logger, summary_base * " | reason=" * result.termination_reason)
+        log_warn!(
+            logger,
+            @sprintf("Solver DIVERGED at iter=%d (rel_R=%.3e, CFL=%.3e): %s",
+                result.n_iters, result.final_rel_R, result.final_cfl,
+                result.termination_reason)
+        )
+    else
+        _emit_line(logger, summary_base)
+        if result.status != :converged && !result.converged
+            log_warn!(
+                logger,
+                @sprintf("Solver reached max_iterations=%d without converging (rel_R=%.3e).",
+                    result.n_iters, result.final_rel_R)
+            )
+        end
+    end
+
+    !isempty(logger.history) && _write_run_meta(logger, meta_status, logger.history[end])
     if logger.out_cfg.terminal_plot && length(logger.history) >= 2
         _emit_line(logger, "\n" * render_braille_residual_plot(logger.history))
     end

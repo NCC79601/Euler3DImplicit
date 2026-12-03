@@ -109,7 +109,8 @@ function solve_steady!(
         cfg::SimulationConfig,
         comm::MPI.Comm = MPI.COMM_NULL;
         logger::Union{Nothing, ResidualLogger} = nothing,
-        max_cfl_retries::Int = 8
+        max_cfl_retries::Int = 8,
+        divergence_ratio::Float64 = 1.0e3
 )::NonlinearSolveResult where {T <: AbstractFloat}
     t_start = time()
     n_owned = disc.n_owned
@@ -195,6 +196,9 @@ function solve_steady!(
     n_iters = 0
     converged = !in_startup &&
                 _nonlinear_converged(nonlin.convergence_criteria, norm_R, norm_R0_final)
+    status = converged ? :converged : :max_iterations
+    termination_reason = converged ? "Converged" :
+                         "Reached max_iterations without meeting convergence tolerance"
 
     n_ranks = comm == MPI.COMM_NULL ? 1 : MPI.Comm_size(comm)
     n_dofs_glob = comm == MPI.COMM_NULL ? n_owned : MPI.Allreduce(n_owned, +, comm)
@@ -316,7 +320,13 @@ function solve_steady!(
             force_rebuild = true
         end
 
-        !accepted && break
+        if !accepted
+            status = :diverged
+            termination_reason = @sprintf("Line search failed after exhausting %d CFL retries (CFL=%.3e)",
+                max_cfl_retries,
+                cfl)
+            break
+        end
 
         @inbounds for i in 1:n_owned
             for q in 1:5
@@ -363,6 +373,11 @@ function solve_steady!(
         if in_startup && (iter >= startup_cfg.max_iterations ||
             (norm_R / norm_R0) <= startup_cfg.residual_threshold)
             logger !== nothing && log_step!(logger, entry; force_print = true)
+            if !isfinite(norm_R)
+                status = :diverged
+                termination_reason = "Non-finite residual norm (NaN/Inf)"
+                break
+            end
             in_startup = false
             current_order = 2
             op.order[] = 2
@@ -377,6 +392,17 @@ function solve_steady!(
             α_prev = ls_cfg.α_init
             cfl = clamp(startup_cfg.cfl_after_switch, ptc.cfl_min, ptc.cfl_max)
             force_rebuild = true
+            if !isfinite(norm_R)
+                status = :diverged
+                termination_reason = "Non-finite 2nd-order residual norm after warm-start switch"
+                break
+            elseif norm_R / norm_R0 > divergence_ratio
+                status = :diverged
+                termination_reason = @sprintf("Relative residual exceeded divergence threshold after switch (%.3e > %.1e)",
+                    norm_R / norm_R0,
+                    divergence_ratio)
+                break
+            end
             converged = _nonlinear_converged(nonlin.convergence_criteria, norm_R, norm_R0)
             logger !== nothing && log_info!(
                 logger,
@@ -384,6 +410,20 @@ function solve_steady!(
                     iter, norm_R / norm_R0, cfl)
             )
         else
+            rel_curr = norm_R / norm_R0
+            if !isfinite(norm_R)
+                logger !== nothing && log_step!(logger, entry; force_print = true)
+                status = :diverged
+                termination_reason = "Non-finite residual norm (NaN/Inf)"
+                break
+            elseif rel_curr > divergence_ratio
+                logger !== nothing && log_step!(logger, entry; force_print = true)
+                status = :diverged
+                termination_reason = @sprintf("Relative residual exceeded divergence threshold (%.3e > %.1e)",
+                    rel_curr,
+                    divergence_ratio)
+                break
+            end
             converged = !in_startup &&
                         _nonlinear_converged(nonlin.convergence_criteria, norm_R, norm_R0)
             logger !== nothing && log_step!(
@@ -406,6 +446,23 @@ function solve_steady!(
         end
     end
 
+    if converged
+        status = :converged
+        termination_reason = "Converged"
+    elseif status != :diverged
+        rel_end = norm_R / norm_R0
+        if !isfinite(norm_R) || rel_end > 10.0
+            status = :diverged
+            termination_reason = !isfinite(norm_R) ?
+                                 "Non-finite residual norm (NaN/Inf)" :
+                                 @sprintf("Residual grew >10x initial norm without converging (rel_R=%.3e)",
+                rel_end)
+        else
+            status = :max_iterations
+            termination_reason = "Reached max_iterations without meeting convergence tolerance"
+        end
+    end
+
     result = NonlinearSolveResult(
         converged,
         n_iters,
@@ -421,7 +478,9 @@ function solve_steady!(
         time() - t_start,
         peak_rss_max,
         peak_rss_total,
-        history
+        history,
+        status,
+        termination_reason
     )
     logger !== nothing && finalize_logger!(logger, result)
     return result
