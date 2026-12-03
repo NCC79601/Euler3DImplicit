@@ -33,11 +33,13 @@ function _bc_discrete_mass_flux(
         bc::OutletBC,
         flux::AbstractFlux,
         gas::GasProperties,
-        Δp::Float64
+        p_mean::Float64
 )::Float64
     p_base = Float64(bc.static_pressure)
-    p_t = bc.pressure_mode == "average" ? max(Wi[5] + Δp, 1.0e-6 * p_base) : p_base
-    Wb = _outlet_boundary_state(Wi, n, p_t, Float64(bc.backflow_temperature), gas)
+    p_t = _outlet_target_pressure(
+        Wi[5], p_mean, p_base, bc.pressure_mode == "average", Float64(bc.profile_blend)
+    )
+    Wb = _outlet_boundary_state(Wi, n, p_t, p_base, Float64(bc.backflow_temperature), gas)
     return compute_flux(flux, Wi, Wb, S_nd, gas)[1]
 end
 
@@ -110,8 +112,7 @@ function compute_boundary_integrals(
         loc_T0_a = 0.0
         loc_M_a = 0.0
 
-        Δp_out = if bc isa OutletBC && bc.pressure_mode == "average"
-            Float64(bc.static_pressure) -
+        p_mean_out = if bc isa OutletBC && bc.pressure_mode == "average"
             _outlet_mean_pressure_from_U(U, pdata, gas_nd, comm)
         else
             0.0
@@ -142,7 +143,7 @@ function compute_boundary_integrals(
 
             loc_area += a
             loc_mdot += _bc_discrete_mass_flux(
-                W_nd, S_nd, n, bc, disc.flux, gas_nd, Δp_out
+                W_nd, S_nd, n, bc, disc.flux, gas_nd, p_mean_out
             ) * m_scale
             loc_p_a += p * a
             loc_p0_a += p0 * a

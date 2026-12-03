@@ -106,6 +106,18 @@ struct OutletBC <: AbstractBoundaryCondition
     static_pressure::Float64
     backflow_temperature::Float64
     pressure_mode::String
+    profile_blend::Float64
+end
+
+function OutletBC(
+        name::String,
+        patch_names::Vector{String},
+        static_pressure::Float64,
+        backflow_temperature::Float64,
+        pressure_mode::String
+)
+    return OutletBC(
+        name, patch_names, static_pressure, backflow_temperature, pressure_mode, 0.1)
 end
 
 config_name(::Type{OutletBC}) = "outlet"
@@ -134,7 +146,12 @@ function from_config(
     else
         "uniform"
     end
-    return OutletBC(String(name), patch_names, p_static, T_back, pmode)
+    blend = if haskey(props, "profile_blend") && props["profile_blend"] !== nothing
+        parse_float(props["profile_blend"], "$ctx.profile_blend")
+    else
+        0.1
+    end
+    return OutletBC(String(name), patch_names, p_static, T_back, pmode, blend)
 end
 
 """

@@ -125,11 +125,14 @@ function _series_traces(
                 (scale_mode == "raw" ? "norm_" : "rel_") * skey
             end
             haskey(cols, col_name) || continue
+            raw_y = cols[col_name][res_idx]
+            y_vals = y_axis == "log" ?
+                     Float64[(isfinite(v) && v > 0.0) ? v : NaN for v in raw_y] : raw_y
             push!(
                 res_traces,
                 (
                     x = iters[res_idx],
-                    y = cols[col_name][res_idx],
+                    y = y_vals,
                     type = "scatter",
                     mode = "lines",
                     name = "$(rname) | $(skey)",
@@ -175,10 +178,11 @@ function _series_traces(
         layout = (
             title = scale_mode == "raw" ? "Residual Norms (Raw L2)" : "Relative Residuals",
             xaxis = (title = "Nonlinear Iteration",),
-            yaxis = (title = "Residual", type = y_axis, exponentformat = "e"),
+            yaxis = (title = "Residual", type = y_axis, exponentformat = "e",
+                autorange = true),
             hovermode = "x unified",
-            margin = (l = 60, r = 20, t = 40, b = 40),
-            uirevision = "keep"
+            margin = (l = 65, r = 20, t = 40, b = 40),
+            uirevision = "$(scale_mode)-$(y_axis)-$(skip_iter0)"
         )
     )
     cfl_fig = (
@@ -189,7 +193,7 @@ function _series_traces(
             yaxis = (title = "CFL", type = "log", exponentformat = "e"),
             yaxis2 = (title = "alpha", overlaying = "y", side = "right", range = [0, 1.05]),
             hovermode = "x unified",
-            margin = (l = 60, r = 55, t = 40, b = 40),
+            margin = (l = 65, r = 55, t = 40, b = 40),
             uirevision = "keep"
         )
     )
@@ -200,7 +204,7 @@ function _series_traces(
             xaxis = (title = "Nonlinear Iteration",),
             yaxis = (title = "GMRES Iterations",),
             hovermode = "x unified",
-            margin = (l = 60, r = 20, t = 40, b = 40),
+            margin = (l = 75, r = 20, t = 40, b = 40),
             uirevision = "keep"
         )
     )
@@ -211,7 +215,7 @@ function _series_traces(
             xaxis = (title = "Nonlinear Iteration",),
             yaxis = (title = "Memory (MiB)",),
             hovermode = "x unified",
-            margin = (l = 60, r = 20, t = 40, b = 40),
+            margin = (l = 75, r = 20, t = 40, b = 40),
             uirevision = "keep"
         )
     )
@@ -311,15 +315,29 @@ function build_dashboard_app(scan_root::AbstractString)
                                 label = "Skip iter 0 (residual scaling)", value = "skip")],
                             value = ["skip"]
                         ),
-                        dcc_checklist(
-                            id = "live-poll",
-                            options = [(label = "Auto-refresh (2s)", value = "on")],
-                            value = ["on"]
+                        html_div(
+                            style = Dict("display" => "flex", "alignItems" => "center",
+                                "marginTop" => "4px"),
+                            [
+                                dcc_checklist(
+                                    id = "live-poll",
+                                    options = [(label = "Auto-refresh (s):", value = "on")],
+                                    value = ["on"]
+                                ),
+                                dcc_input(
+                                    id = "poll-seconds",
+                                    type = "number",
+                                    value = 1.0,
+                                    min = 0.1,
+                                    step = 0.1,
+                                    style = Dict("width" => "70px", "marginLeft" => "6px")
+                                )
+                            ]
                         )
                     ])
                 ]
             ),
-            dcc_interval(id = "poll-timer", interval = 2000, n_intervals = 0, disabled = false),
+            dcc_interval(id = "poll-timer", interval = 1000, n_intervals = 0, disabled = false),
             html_div(
                 style = Dict("display" => "flex", "flexDirection" => "column", "gap" => "18px"),
                 [
@@ -348,9 +366,21 @@ function build_dashboard_app(scan_root::AbstractString)
     callback!(
         app,
         Output("poll-timer", "disabled"),
-        Input("live-poll", "value")
-    ) do live_val
-        return !("on" in live_val)
+        Output("poll-timer", "interval"),
+        Input("live-poll", "value"),
+        Input("poll-seconds", "value")
+    ) do live_val, poll_sec
+        disabled = !("on" in live_val)
+        parsed = if poll_sec isa Number
+            Float64(poll_sec)
+        elseif poll_sec === nothing
+            1.0
+        else
+            v = tryparse(Float64, strip(string(poll_sec)))
+            v === nothing ? 1.0 : v
+        end
+        sec = clamp(isfinite(parsed) ? parsed : 1.0, 0.1, 3600.0)
+        return disabled, round(Int, sec * 1000)
     end
 
     callback!(

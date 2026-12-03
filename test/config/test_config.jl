@@ -158,6 +158,23 @@ end
         @test fs.enabled && fs.max_iterations == 25 &&
               fs.residual_threshold ≈ 2.0e-2 && fs.cfl_max ≈ 30.0 &&
               fs.cfl_after_switch ≈ 1.5
+
+        out_avg = Euler3DImplicit.parse_component(
+            AbstractBoundaryCondition,
+            "outlet",
+            Dict(
+                "name" => "out",
+                "patch_name" => ["Outlet"],
+                "properties" => Dict(
+                    "static_pressure" => 70e3,
+                    "pressure_mode" => "average",
+                    "profile_blend" => 0.15
+                )
+            );
+            field = "test.outlet"
+        )
+        @test out_avg isa OutletBC && out_avg.pressure_mode == "average" &&
+              out_avg.profile_blend ≈ 0.15
     end
 
     @testset "Validation & Error Reporting" begin

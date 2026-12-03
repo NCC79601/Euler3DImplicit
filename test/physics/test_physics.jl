@@ -185,5 +185,18 @@ using Euler3DImplicit: MPI, SVector, dot, norm
         ff_nrbc = FarfieldBC(
             "ff", ["p"], 0.5, 101325.0, 300.0, SVector(1.0, 0.0, 0.0), "nrbc_1d")
         @test_throws ErrorException Euler3DImplicit._nondim_bc(ff_nrbc, ref)
+
+        # Average-pressure outlet: exact area-mean preservation, uniform preservation & backflow clamp
+        p_t1 = Euler3DImplicit._outlet_target_pressure(0.95, 0.85, 0.80, true, 0.1)
+        p_t2 = Euler3DImplicit._outlet_target_pressure(0.75, 0.85, 0.80, true, 0.1)
+        @test 0.5 * (p_t1 + p_t2) ≈ 0.80
+        @test abs(p_t1 - p_t2) ≈ 0.9 * (0.95 - 0.75)
+        @test Euler3DImplicit._outlet_target_pressure(0.85, 0.85, 0.80, true, 0.1) ≈ 0.80
+        # Backflow clamp ensures local high pressure pocket cannot exceed nominal target p_backflow
+        W_bf = SVector(1.0, 0.0, 0.0, -0.2, 1.2)
+        Wb_bf = Euler3DImplicit._outlet_boundary_state(
+            W_bf, SVector(0.0, 0.0, 1.0), 1.1, 0.8, 0.96, gas
+        )
+        @test Wb_bf[5] ≈ 0.8
     end
 end

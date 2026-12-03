@@ -146,6 +146,8 @@ function validate_config(cfg::SimulationConfig)
                 ),
                 )
             end
+            0.0 <= bc.profile_blend <= 1.0 ||
+                throw(ConfigError("Outlet `$(bc.name)` profile_blend must be in [0, 1]."))
         elseif bc isa FarfieldBC
             bc.pressure > 0.0 ||
                 throw(ConfigError("Farfield `$(bc.name)` pressure must be > 0."))

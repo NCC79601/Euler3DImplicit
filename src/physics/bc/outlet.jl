@@ -7,8 +7,23 @@ function _nondim_bc(bc::OutletBC, ref::ReferenceScales)::OutletBC
         bc.patch_names,
         bc.static_pressure / ref.p_ref,
         bc.backflow_temperature / ref.T_ref,
-        bc.pressure_mode
+        bc.pressure_mode,
+        bc.profile_blend
     )
+end
+
+@inline function _outlet_target_pressure(
+        p_i::T,
+        p_mean::T,
+        p_target_base::T,
+        is_avg::Bool,
+        profile_blend::T
+)::T where {T}
+    if !is_avg
+        return p_target_base
+    end
+    p_shift = p_target_base + (one(T) - profile_blend) * (p_i - p_mean)
+    return max(p_shift, T(1.0e-6) * p_target_base)
 end
 
 function _outlet_mean_pressure(
@@ -40,6 +55,7 @@ end
         Wi::SVector{5, T},
         n::SVector{3, T},
         p_target::T,
+        p_backflow::T,
         T_back::T,
         gas::GasProperties
 )::SVector{5, T} where {T}
@@ -62,9 +78,21 @@ end
             p_target
         )
     else
-        ρb = p_target / (T(gas.R) * T_back)
-        return SVector{5, T}(ρb, ui, vi, wi, p_target)
+        # Clamp backflow pressure to prevent local high-p pockets from destabilizing average mode.
+        p_bf = min(p_target, p_backflow)
+        ρb = p_bf / (T(gas.R) * T_back)
+        return SVector{5, T}(ρb, ui, vi, wi, p_bf)
     end
+end
+
+@inline function _outlet_boundary_state(
+        Wi::SVector{5, T},
+        n::SVector{3, T},
+        p_target::T,
+        T_back::T,
+        gas::GasProperties
+)::SVector{5, T} where {T}
+    return _outlet_boundary_state(Wi, n, p_target, p_target, T_back, gas)
 end
 
 function _apply_bc!(
@@ -79,8 +107,9 @@ function _apply_bc!(
 ) where {T}
     p_target_base = T(bc.static_pressure)
     T_back = T(bc.backflow_temperature)
-    Δp = bc.pressure_mode == "average" ?
-         p_target_base - _outlet_mean_pressure(W, pdata, comm) : zero(T)
+    is_avg = bc.pressure_mode == "average"
+    blend = T(bc.profile_blend)
+    p_mean = is_avg ? _outlet_mean_pressure(W, pdata, comm) : zero(T)
 
     @inbounds for k in eachindex(pdata.owned_nodes)
         i = pdata.owned_nodes[k]
@@ -93,9 +122,8 @@ function _apply_bc!(
         area <= zero(T) && continue
         n = S / area
         Wi = _node_W(W, i)
-        p_t = bc.pressure_mode == "average" ? max(Wi[5] + Δp, T(1.0e-6) * p_target_base) :
-              p_target_base
-        Wb = _outlet_boundary_state(Wi, n, p_t, T_back, gas)
+        p_t = _outlet_target_pressure(Wi[5], p_mean, p_target_base, is_avg, blend)
+        Wb = _outlet_boundary_state(Wi, n, p_t, p_target_base, T_back, gas)
         _add_flux!(R, i, compute_flux(flux, Wi, Wb, S, gas))
     end
     return nothing
