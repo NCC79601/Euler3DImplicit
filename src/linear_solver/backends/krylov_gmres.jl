@@ -16,7 +16,8 @@ end
         crit::AbstractConvergenceCriterion,
         norm_R::Float64,
         norm_R_prev::Float64,
-        η_prev::Float64,
+        η_prev::Float64;
+        α_prev::Float64 = 1.0,
     ) -> Float64
 
 Compute the inexact-Newton GMRES relative tolerance `η_k` from `crit`.
@@ -25,7 +26,8 @@ function compute_forcing_term(
         crit::ConstRelativeResidualDrop,
         ::Float64,
         ::Float64,
-        ::Float64
+        ::Float64;
+        α_prev::Float64 = 1.0
 )::Float64
     return crit.value
 end
@@ -34,7 +36,8 @@ function compute_forcing_term(
         crit::EisenstatWalkerCriterion,
         norm_R::Float64,
         norm_R_prev::Float64,
-        η_prev::Float64
+        η_prev::Float64;
+        α_prev::Float64 = 1.0
 )::Float64
     if norm_R_prev <= 0.0 || !isfinite(norm_R_prev) || η_prev <= 0.0
         return crit.η_init
@@ -43,14 +46,21 @@ function compute_forcing_term(
     # Eisenstat-Walker Choice 2 safeguard preventing overly sharp forcing drops.
     η_safe = crit.γ_ew * η_prev^crit.α_ew
     η = η_safe > 0.1 ? max(η_raw, η_safe) : η_raw
-    return clamp(η, 1.0e-12, crit.η_max)
+    η = clamp(η, crit.η_min, crit.η_max)
+    # Prevent EW from loosening linear solve accuracy when line search clipped the previous step.
+    if α_prev < 0.5
+        cap = clamp(η_prev, crit.η_min, crit.η_init)
+        η = min(η, cap)
+    end
+    return η
 end
 
 function compute_forcing_term(
         crit::AbstractConvergenceCriterion,
         ::Float64,
         ::Float64,
-        ::Float64
+        ::Float64;
+        α_prev::Float64 = 1.0
 )::Float64
     error("Linear convergence criterion $(typeof(crit)) is not implemented yet.")
 end

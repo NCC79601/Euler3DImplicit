@@ -46,6 +46,7 @@ end
         cfg_path = joinpath(
             @__DIR__,
             "..",
+            "..",
             "examples",
             "bump_channel_flow",
             "bump_channel_flow_config.yml"
@@ -104,11 +105,44 @@ end
         @test cfg.solver.nonlinear_solver.line_search isa BacktrackingLineSearchConfig
         @test cfg.solver.nonlinear_solver.line_search.use_quadratic_model == true
         @test cfg.solver.nonlinear_solver.line_search.μ_rise ≈ 1.5
+        @test cfg.solver.nonlinear_solver.line_search.cfl_ref ≈ 10.0
+        @test cfg.solver.nonlinear_solver.line_search.nonmonotone_window == 5
+        @test cfg.solver.nonlinear_solver.line_search.max_rel_change ≈ 0.5
         @test cfg.solver.nonlinear_solver.preconditioner_lagging isa NoLagging
+        @test !cfg.solver.nonlinear_solver.limiter_freezing.enabled
         @test cfg.solver.nonlinear_solver.convergence_criteria.value ≈ 1.0e-10
         @test cfg.output.write_vtk == true
         @test cfg.output.vtk_prefix == "bump_channel_flow"
+        @test cfg.output.header_interval == 50
         @test cfg.output.terminal_plot == true
+    end
+
+    @testset "Sprint 5.2 Extended Config Components" begin
+        lag = Euler3DImplicit.parse_component(
+            AbstractPreconditionerLagging,
+            "adaptive",
+            Dict("max_interval" => 8, "gmres_ratio_threshold" => 1.8,
+                "gmres_abs_threshold" => 35, "cfl_ratio_threshold" => 2.5);
+            field = "test.lagging"
+        )
+        @test lag isa AdaptiveLagging
+        @test lag.max_interval == 8
+        @test lag.gmres_ratio_threshold ≈ 1.8
+        @test lag.gmres_abs_threshold == 35
+        @test lag.cfl_ratio_threshold ≈ 2.5
+
+        ew = Euler3DImplicit.parse_component(
+            AbstractConvergenceCriterion,
+            "eisenstat_walker",
+            Dict{String, Any}();
+            field = "test.cc"
+        )
+        @test ew isa EisenstatWalkerCriterion
+        @test ew.η_init ≈ 0.1 && ew.η_max ≈ 0.1 && ew.η_min ≈ 1.0e-6
+
+        lf = LimiterFreezingConfig(Dict(
+            "enabled" => true, "residual_threshold" => 1e-4, "min_iterations" => 15))
+        @test lf.enabled && lf.residual_threshold ≈ 1e-4 && lf.min_iterations == 15
     end
 
     @testset "Validation & Error Reporting" begin

@@ -73,7 +73,7 @@ solver:
       fillin_level: 0
       RAS_overlap: 0
     convergence_criteria:
-      # Alternative: method: eisenstat_walker (eta_init: 0.5, eta_max: 0.9, gamma: 0.9, alpha: 2.0)
+      # Alternative: method: eisenstat_walker (eta_init: 0.1, eta_max: 0.1, eta_min: 1e-6, gamma: 0.9, alpha: 2.0)
       method: const_relative_residual_drop
       value: 1e-4
     max_iterations: 1000
@@ -94,13 +94,19 @@ solver:
       max_steps: 10
       c1: 1e-4
       mu_rise: 1.5
-      cfl_rise_threshold: 10.0
-      max_rise_iter: 10
+      cfl_ref: 10.0
+      nonmonotone_window: 5
+      max_rel_change: 0.5
       use_quadratic_model: true
       quadratic_safeguard: [0.1, 0.5]
     preconditioner_lagging:
-      # Alternative: method: fixed_interval (interval: 5)
+      # Alternatives: method: adaptive (max_interval: 10, gmres_ratio_threshold: 1.5, gmres_abs_threshold: 40, cfl_ratio_threshold: 2.0)
+      #               method: fixed_interval (interval: 5)
       method: none
+    limiter_freezing:
+      enabled: false
+      residual_threshold: 1e-4
+      min_iterations: 20
     convergence_criteria:
       method: const_relative_residual_drop
       value: 1e-10
@@ -112,7 +118,6 @@ output:
   write_vtk: true
   log_file: solver.log
   history_file: residuals.csv
-  write_html_report: true
-  html_report: convergence.html
   print_interval: 1
+  header_interval: 50
   terminal_plot: true

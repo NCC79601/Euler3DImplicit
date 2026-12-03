@@ -1,0 +1,379 @@
+using Dash
+using JSON
+using Printf: @sprintf
+
+function _parse_dashboard_args(args::Vector{String})
+    scan_root = "examples"
+    port = 8050
+    host = "127.0.0.1"
+    i = 1
+    while i <= length(args)
+        a = args[i]
+        if a == "--port"
+            port = parse(Int, args[i + 1])
+            i += 2
+        elseif a == "--host"
+            host = args[i + 1]
+            i += 2
+        elseif !startswith(a, "--")
+            scan_root = a
+            i += 1
+        else
+            error("Unknown flag: $a")
+        end
+    end
+    return (scan_root = abspath(scan_root), host = host, port = port)
+end
+
+"""
+    discover_runs(scan_root::AbstractString) -> Vector{String}
+
+Recursively discover run directories containing `residuals.csv` under `scan_root`.
+"""
+function discover_runs(scan_root::AbstractString)::Vector{String}
+    runs = String[]
+    isdir(scan_root) || return runs
+    for (root, _, files) in walkdir(scan_root)
+        if "residuals.csv" in files
+            push!(runs, normpath(root))
+        end
+    end
+    sort!(runs)
+    return runs
+end
+
+function _safe_float(s::AbstractString, default::Float64 = NaN)::Float64
+    v = tryparse(Float64, strip(s))
+    return v === nothing ? default : v
+end
+
+"""
+    load_run_data(run_dir::AbstractString) -> NamedTuple
+
+Load `residuals.csv` and optional `run_meta.json` from `run_dir`, normalizing legacy runs
+dynamically if per-equation normalized columns are absent.
+"""
+function load_run_data(run_dir::AbstractString)
+    csv_path = joinpath(run_dir, "residuals.csv")
+    lines = isfile(csv_path) ? readlines(csv_path) : String[]
+    cols = Dict{String, Vector{Float64}}()
+    if length(lines) >= 2
+        headers = [strip(h) for h in split(lines[1], ',')]
+        for h in headers
+            cols[h] = Float64[]
+        end
+        for row in @view lines[2:end]
+            isempty(strip(row)) && continue
+            vals = split(row, ',')
+            length(vals) == length(headers) || continue
+            for (k, h) in enumerate(headers)
+                push!(cols[h], _safe_float(vals[k]))
+            end
+        end
+    end
+
+    # Backfill normalized equation columns cleanly for legacy Sprint 5 baseline CSVs.
+    if haskey(cols, "norm_rho") && !haskey(cols, "rel_rho") && !isempty(cols["norm_rho"])
+        n0 = max(get(cols, "norm_R", [1.0])[1], 1.0e-30)
+        mom0 = hypot(cols["norm_rhou"][1], cols["norm_rhov"][1], cols["norm_rhow"][1])
+        fl = max(1.0e-2 * n0, 1.0e-30)
+        scales = (
+            ("norm_rho", "rel_rho", max(cols["norm_rho"][1], fl)),
+            ("norm_rhou", "rel_rhou", max(mom0, fl)),
+            ("norm_rhov", "rel_rhov", max(mom0, fl)),
+            ("norm_rhow", "rel_rhow", max(mom0, fl)),
+            ("norm_rhoE", "rel_rhoE", max(cols["norm_rhoE"][1], fl))
+        )
+        for (raw_k, rel_k, sc) in scales
+            cols[rel_k] = cols[raw_k] ./ sc
+        end
+    end
+
+    meta_path = joinpath(run_dir, "run_meta.json")
+    meta = isfile(meta_path) ? JSON.parsefile(meta_path) : Dict{String, Any}()
+    return (cols = cols, meta = meta)
+end
+
+function _series_traces(selected_runs, run_labels, series_keys, scale_mode, y_axis)
+    palette = ("#0ea5e9", "#f97316", "#22c55e", "#a855f7", "#ef4444", "#eab308")
+    dash_styles = ("solid", "dash", "dot", "dashdot")
+    res_traces = Any[]
+    cfl_traces = Any[]
+    gmres_traces = Any[]
+    mem_traces = Any[]
+
+    for (r_idx, rdir) in enumerate(selected_runs)
+        d = load_run_data(rdir)
+        cols = d.cols
+        iters = get(cols, "iter", Float64[])
+        isempty(iters) && continue
+        rname = get(run_labels, rdir, basename(rdir))
+        lstyle = dash_styles[mod1(r_idx, length(dash_styles))]
+
+        for (s_idx, skey) in enumerate(series_keys)
+            col_name = if skey == "global"
+                scale_mode == "raw" ? "norm_R" : "rel_R"
+            else
+                (scale_mode == "raw" ? "norm_" : "rel_") * skey
+            end
+            haskey(cols, col_name) || continue
+            push!(
+                res_traces,
+                (
+                    x = iters,
+                    y = cols[col_name],
+                    type = "scatter",
+                    mode = "lines",
+                    name = "$(rname) | $(skey)",
+                    line = (color = palette[mod1(s_idx, length(palette))],
+                        dash = lstyle, width = skey == "global" ? 2.5 : 1.6)
+                )
+            )
+        end
+
+        c_col = palette[mod1(r_idx, length(palette))]
+        haskey(cols, "cfl") && push!(
+            cfl_traces,
+            (x = iters, y = cols["cfl"], type = "scatter", mode = "lines",
+                name = "$(rname) CFL", line = (color = c_col, width = 2))
+        )
+        haskey(cols, "alpha") && push!(
+            cfl_traces,
+            (x = iters, y = cols["alpha"], type = "scatter",
+                mode = "lines", yaxis = "y2", name = "$(rname) alpha",
+                line = (color = c_col, dash = "dot", width = 1.6))
+        )
+        haskey(cols, "gmres_iters") && push!(
+            gmres_traces,
+            (x = iters, y = cols["gmres_iters"], type = "scatter",
+                mode = "lines+markers", marker = (size = 4,),
+                name = "$(rname) GMRES", line = (color = c_col, width = 1.6))
+        )
+        haskey(cols, "rss_total_mib") && push!(
+            mem_traces,
+            (x = iters, y = cols["rss_total_mib"], type = "scatter", mode = "lines",
+                name = "$(rname) RSS Total (MiB)", line = (color = c_col, width = 2))
+        )
+        haskey(cols, "heap_total_mib") && push!(
+            mem_traces,
+            (x = iters, y = cols["heap_total_mib"], type = "scatter",
+                mode = "lines", name = "$(rname) Heap (MiB)",
+                line = (color = c_col, dash = "dash", width = 1.6))
+        )
+    end
+
+    res_fig = (
+        data = res_traces,
+        layout = (
+            title = scale_mode == "raw" ? "Residual Norms (Raw L2)" : "Relative Residuals",
+            xaxis = (title = "Nonlinear Iteration",),
+            yaxis = (title = "Residual", type = y_axis, exponentformat = "e"),
+            hovermode = "x unified",
+            margin = (l = 60, r = 20, t = 40, b = 40),
+            uirevision = "keep"
+        )
+    )
+    cfl_fig = (
+        data = cfl_traces,
+        layout = (
+            title = "CFL Schedule & Line-Search Step alpha",
+            xaxis = (title = "Nonlinear Iteration",),
+            yaxis = (title = "CFL", type = "log", exponentformat = "e"),
+            yaxis2 = (title = "alpha", overlaying = "y", side = "right", range = [0, 1.05]),
+            hovermode = "x unified",
+            margin = (l = 60, r = 55, t = 40, b = 40),
+            uirevision = "keep"
+        )
+    )
+    gmres_fig = (
+        data = gmres_traces,
+        layout = (
+            title = "GMRES Iterations per Step",
+            xaxis = (title = "Nonlinear Iteration",),
+            yaxis = (title = "GMRES Iterations",),
+            hovermode = "x unified",
+            margin = (l = 60, r = 20, t = 40, b = 40),
+            uirevision = "keep"
+        )
+    )
+    mem_fig = (
+        data = mem_traces,
+        layout = (
+            title = "Process RSS & Live Heap Memory (MiB)",
+            xaxis = (title = "Nonlinear Iteration",),
+            yaxis = (title = "Memory (MiB)",),
+            hovermode = "x unified",
+            margin = (l = 60, r = 20, t = 40, b = 40),
+            uirevision = "keep"
+        )
+    )
+    return res_fig, cfl_fig, gmres_fig, mem_fig
+end
+
+function _summary_rows(selected_runs, run_labels)
+    rows = Any[]
+    for rdir in selected_runs
+        d = load_run_data(rdir)
+        cols = d.cols
+        iters = get(cols, "iter", Float64[])
+        isempty(iters) && continue
+        gm = get(cols, "gmres_iters", Float64[])
+        wt = get(cols, "wall_time_s", Float64[0.0])
+        rss = get(cols, "rss_total_mib", Float64[NaN])
+        push!(
+            rows,
+            Dict(
+                "run" => get(run_labels, rdir, rdir),
+                "status" => string(get(d.meta, "status", "Done/CSV")),
+                "ranks" => string(get(d.meta, "n_ranks", "-")),
+                "iter" => string(Int(iters[end])),
+                "rel_R" => @sprintf("%.3e", cols["rel_R"][end]),
+                "cfl" => @sprintf("%.3e", cols["cfl"][end]),
+                "total_gmres" => isempty(gm) ? "-" : string(round(Int, sum(gm))),
+                "wall_s" => @sprintf("%.2f", wt[end]),
+                "peak_rss_mib" =>
+                    any(isfinite, rss) ? @sprintf("%.1f", maximum(filter(isfinite, rss))) :
+                    "-"
+            )
+        )
+    end
+    return rows
+end
+
+function build_dashboard_app(scan_root::AbstractString)
+    app = dash()
+    initial_runs = discover_runs(scan_root)
+
+    app.layout = html_div(
+        style = Dict("fontFamily" => "system-ui, sans-serif", "maxWidth" => "1500px",
+            "margin" => "18px auto", "padding" => "0 16px"),
+        [
+            html_h2("Euler3DImplicit Live Convergence Dashboard"),
+            html_p("Scanning directory: $(scan_root)"),
+            html_div(
+                style = Dict("display" => "flex", "flexWrap" => "wrap", "gap" => "24px",
+                    "padding" => "12px", "background" => "#f8fafc",
+                    "borderRadius" => "8px", "marginBottom" => "14px"),
+                [
+                    html_div([
+                        html_b("Runs"),
+                        dcc_checklist(
+                            id = "run-select",
+                            options = [(label = relpath(r, scan_root), value = r)
+                                       for r in initial_runs],
+                            value = initial_runs,
+                            labelStyle = Dict("display" => "block")
+                        )
+                    ]),
+                    html_div([
+                        html_b("Equations"),
+                        dcc_checklist(
+                            id = "series-select",
+                            options = [
+                                (label = "Global ||R||", value = "global"),
+                                (label = "rho", value = "rho"),
+                                (label = "rho*u (x)", value = "rhou"),
+                                (label = "rho*v (y)", value = "rhov"),
+                                (label = "rho*w (z)", value = "rhow"),
+                                (label = "rho*E", value = "rhoE")
+                            ],
+                            value = ["global", "rho", "rhou", "rhov", "rhow", "rhoE"],
+                            labelStyle = Dict("display" => "inline-block", "marginRight" => "10px")
+                        )
+                    ]),
+                    html_div([
+                        html_b("Scaling & Axis"),
+                        dcc_radioitems(
+                            id = "scale-mode",
+                            options = [(label = "Normalized", value = "norm"),
+                                (label = "Raw L2", value = "raw")],
+                            value = "norm",
+                            inline = true
+                        ),
+                        dcc_radioitems(
+                            id = "yaxis-mode",
+                            options = [(label = "Log", value = "log"),
+                                (label = "Linear", value = "linear")],
+                            value = "log",
+                            inline = true
+                        ),
+                        dcc_checklist(
+                            id = "live-poll",
+                            options = [(label = "Auto-refresh (2s)", value = "on")],
+                            value = ["on"]
+                        )
+                    ])
+                ]
+            ),
+            dcc_interval(id = "poll-timer", interval = 2000, n_intervals = 0, disabled = false),
+            html_div(
+                style = Dict("display" => "flex", "flexDirection" => "column", "gap" => "18px"),
+                [
+                    dcc_graph(id = "res-graph", style = Dict("height" => "460px")),
+                    dcc_graph(id = "cfl-graph", style = Dict("height" => "380px")),
+                    dcc_graph(id = "gmres-graph", style = Dict("height" => "380px")),
+                    dcc_graph(id = "mem-graph", style = Dict("height" => "380px"))
+                ]
+            ),
+            html_h4("Selected Runs Summary"),
+            dash_datatable(
+                id = "summary-table",
+                columns = [Dict("name" => c, "id" => id)
+                           for (c, id) in (
+                    ("Run", "run"), ("Status", "status"), ("Ranks", "ranks"), (
+                    "Iter", "iter"),
+                    ("Rel ||R||", "rel_R"), ("CFL", "cfl"), ("Total GMRES", "total_gmres"),
+                    ("Wall (s)", "wall_s"), ("Peak RSS (MiB)", "peak_rss_mib")
+                )],
+                data = Any[],
+                style_table = Dict("overflowX" => "auto")
+            )
+        ]
+    )
+
+    callback!(
+        app,
+        Output("poll-timer", "disabled"),
+        Input("live-poll", "value")
+    ) do live_val
+        return !("on" in live_val)
+    end
+
+    callback!(
+        app,
+        Output("run-select", "options"),
+        Output("res-graph", "figure"),
+        Output("cfl-graph", "figure"),
+        Output("gmres-graph", "figure"),
+        Output("mem-graph", "figure"),
+        Output("summary-table", "data"),
+        Input("poll-timer", "n_intervals"),
+        Input("run-select", "value"),
+        Input("series-select", "value"),
+        Input("scale-mode", "value"),
+        Input("yaxis-mode", "value")
+    ) do _, sel_runs, sel_series, scale_mode, y_axis
+        runs = discover_runs(scan_root)
+        run_opts = [(label = relpath(r, scan_root), value = r) for r in runs]
+        run_labels = Dict(r => relpath(r, scan_root) for r in runs)
+        active = isempty(sel_runs) ? runs : [r for r in sel_runs if r in runs]
+        res_f, cfl_f, gmres_f, mem_f = _series_traces(
+            active, run_labels, sel_series, scale_mode, y_axis)
+        tbl = _summary_rows(active, run_labels)
+        return run_opts, res_f, cfl_f, gmres_f, mem_f, tbl
+    end
+
+    return app
+end
+
+function main()
+    opts = _parse_dashboard_args(ARGS)
+    app = build_dashboard_app(opts.scan_root)
+    @info "Serving Euler3DImplicit Dash dashboard" url="http://$(opts.host):$(opts.port)" scan_root=opts.scan_root
+    flush(stderr)
+    run_server(app, opts.host, opts.port)
+end
+
+if abspath(PROGRAM_FILE) == @__FILE__
+    main()
+end

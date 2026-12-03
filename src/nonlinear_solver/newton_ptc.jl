@@ -6,6 +6,7 @@ function _should_rebuild_preconditioner(
         ::Float64,
         ::LinearSolveResult,
         ::Int,
+        ::Int,
         ::Bool
 )::Bool
     return true
@@ -18,6 +19,7 @@ function _should_rebuild_preconditioner(
         cfl::Float64,
         last_build_cfl::Float64,
         prev_lin_res::LinearSolveResult,
+        ::Int,
         max_lin_iters::Int,
         force_rebuild::Bool
 )::Bool
@@ -31,12 +33,38 @@ function _should_rebuild_preconditioner(
 end
 
 function _should_rebuild_preconditioner(
+        lag::AdaptiveLagging,
+        iter::Int,
+        last_build_iter::Int,
+        cfl::Float64,
+        last_build_cfl::Float64,
+        prev_lin_res::LinearSolveResult,
+        baseline_gmres_iters::Int,
+        ::Int,
+        force_rebuild::Bool
+)::Bool
+    force_rebuild && return true
+    iter <= 1 && return true
+    (iter - last_build_iter) >= lag.max_interval && return true
+    (cfl >= lag.cfl_ratio_threshold * last_build_cfl ||
+     cfl <= last_build_cfl / lag.cfl_ratio_threshold) && return true
+    !prev_lin_res.converged && return true
+    thresh = max(
+        lag.gmres_abs_threshold,
+        ceil(Int, lag.gmres_ratio_threshold * max(baseline_gmres_iters, 1))
+    )
+    prev_lin_res.n_iters >= thresh && return true
+    return false
+end
+
+function _should_rebuild_preconditioner(
         lag::AbstractPreconditionerLagging,
         ::Int,
         ::Int,
         ::Float64,
         ::Float64,
         ::LinearSolveResult,
+        ::Int,
         ::Int,
         ::Bool
 )::Bool
@@ -71,8 +99,8 @@ end
     ) -> NonlinearSolveResult
 
 Run the steady-state JFNK Newton-PTC solver on initialized conservative state `U` using
-pseudo-transient continuation, lagged 1st-order `BlockILU0` preconditioning, matrix-free
-`Enzyme` JVP Krylov GMRES, and positivity-preserving globalization.
+pseudo-transient continuation, lagged/adaptive 1st-order `BlockILU0` preconditioning,
+matrix-free `Enzyme` JVP Krylov GMRES, and Zhang-Hager non-monotone + Kelley globalization.
 """
 function solve_steady!(
         U::Matrix{T},
@@ -85,10 +113,11 @@ function solve_steady!(
 )::NonlinearSolveResult where {T <: AbstractFloat}
     t_start = time()
     n_owned = disc.n_owned
-    n_local = disc.n_local
     nonlin = cfg.solver.nonlinear_solver
     lin_cfg = cfg.solver.linear_solver
     ptc = nonlin.ptc
+    ls_cfg = nonlin.line_search
+    freeze_cfg = nonlin.limiter_freezing
 
     R = zeros(T, 5, n_owned)
     R_try = zeros(T, 5, n_owned)
@@ -97,9 +126,10 @@ function solve_steady!(
     Δτ = Vector{T}(undef, n_owned)
 
     halo_exchange!(U, disc.halo_plan, comm)
-    compute_residual!(R, U, disc, ws, comm)
+    compute_residual!(R, U, disc, ws, comm; freeze_limiter = false)
     norm_R, eq_norms = compute_residual_norms(R, n_owned, comm)
     norm_R0 = max(norm_R, 1.0e-30)
+    eq_ref = compute_eq_ref_scales(eq_norms, norm_R0)
 
     M = build_block_csr_pattern(disc.topo, n_owned)
     ilu = BlockILU0Preconditioner(M)
@@ -112,16 +142,25 @@ function solve_steady!(
         comm = comm,
         order = disc.accuracy_order,
         include_time_term = true,
-        exchange_halo = true
+        exchange_halo = true,
+        freeze_limiter = false
     )
 
     cfl = initial_cfl(ptc)
     last_build_iter = 0
     last_build_cfl = cfl
+    baseline_gmres = 0
     prev_lin_res = LinearSolveResult(true, 0, 0.0, 0.0, 0)
     norm_R_prev = norm_R
     η_prev = 0.0
+    α_prev = ls_cfg.α_init
     force_rebuild = true
+    limiter_frozen = false
+
+    nm_win = ls_cfg isa BacktrackingLineSearchConfig ? ls_cfg.nonmonotone_window : 1
+    η_zh = nm_win <= 1 ? 0.0 : Float64(nm_win - 1) / Float64(nm_win)
+    zh_Q = 1.0
+    zh_C = norm_R
 
     total_gmres = 0
     total_jvp = 0
@@ -133,6 +172,10 @@ function solve_steady!(
     n_dofs_glob = comm == MPI.COMM_NULL ? n_owned : MPI.Allreduce(n_owned, +, comm)
     history = NonlinearHistoryEntry[]
 
+    mem0 = query_memory_mib(comm)
+    peak_rss_max = mem0.rss_max_mib
+    peak_rss_total = mem0.rss_total_mib
+
     logger !== nothing && log_header!(logger, n_ranks, n_dofs_glob)
     e0 = NonlinearHistoryEntry(
         0,
@@ -140,11 +183,16 @@ function solve_steady!(
         norm_R,
         norm_R / norm_R0,
         eq_norms,
+        eq_norms ./ eq_ref,
         0.0,
         0,
         0,
         false,
-        time() - t_start
+        false,
+        time() - t_start,
+        mem0.rss_max_mib,
+        mem0.rss_total_mib,
+        mem0.heap_total_mib
     )
     push!(history, e0)
     logger !== nothing && log_step!(logger, e0; force_print = true)
@@ -153,11 +201,26 @@ function solve_steady!(
         converged && break
         n_iters = iter
 
+        if freeze_cfg.enabled && !limiter_frozen && disc.accuracy_order == 2 &&
+           iter >= freeze_cfg.min_iterations &&
+           (norm_R / norm_R0) <= freeze_cfg.residual_threshold
+            compute_residual!(R, U, disc, ws, comm; freeze_limiter = false)
+            limiter_frozen = true
+            op.freeze_limiter[] = true
+            force_rebuild = true
+            logger !== nothing && log_info!(
+                logger,
+                @sprintf("Limiter frozen at iter=%d (rel_R=%.3e <= %.3e).",
+                    iter, norm_R / norm_R0, freeze_cfg.residual_threshold)
+            )
+        end
+
         accepted = false
         ls_res = LineSearchResult(false, 0.0, 0, norm_R, eq_norms, false)
         lin_res = prev_lin_res
         pc_rebuilt_any = false
         cfl_used = cfl
+        norm_R_ref = zh_C
 
         for _ in 0:max_cfl_retries
             cfl_used = cfl
@@ -169,6 +232,7 @@ function solve_steady!(
                 cfl,
                 last_build_cfl,
                 prev_lin_res,
+                baseline_gmres,
                 lin_cfg.max_iterations,
                 force_rebuild
             )
@@ -186,11 +250,15 @@ function solve_steady!(
                 lin_cfg.convergence_criteria,
                 norm_R,
                 norm_R_prev,
-                η_prev
+                η_prev;
+                α_prev = α_prev
             )
             lin_res = solve_linear_system!(ΔU, op, R, cfg; rtol = η_k)
             total_gmres += lin_res.n_iters
             total_jvp += lin_res.jvp_evals
+            if rebuild
+                baseline_gmres = lin_res.n_iters
+            end
 
             ls_res = line_search!(
                 U_try,
@@ -200,10 +268,11 @@ function solve_steady!(
                 disc,
                 ws,
                 norm_R,
+                norm_R_ref,
                 cfl,
-                iter,
-                nonlin.line_search,
-                comm
+                ls_cfg,
+                comm;
+                freeze_limiter = limiter_frozen
             )
             if ls_res.accepted
                 accepted = true
@@ -215,9 +284,7 @@ function solve_steady!(
             force_rebuild = true
         end
 
-        if !accepted
-            break
-        end
+        !accepted && break
 
         @inbounds for i in 1:n_owned
             for q in 1:5
@@ -230,8 +297,17 @@ function solve_steady!(
         norm_R_prev = norm_R
         norm_R = ls_res.norm_R
         eq_norms = ls_res.eq_norms
+        α_prev = ls_res.α
         prev_lin_res = lin_res
+
+        zh_Q_new = η_zh * zh_Q + 1.0
+        zh_C = (η_zh * zh_Q * zh_C + norm_R) / zh_Q_new
+        zh_Q = zh_Q_new
+
         converged = _nonlinear_converged(nonlin.convergence_criteria, norm_R, norm_R0)
+        mem = query_memory_mib(comm)
+        peak_rss_max = max(peak_rss_max, mem.rss_max_mib)
+        peak_rss_total = max(peak_rss_total, mem.rss_total_mib)
 
         entry = NonlinearHistoryEntry(
             iter,
@@ -239,11 +315,16 @@ function solve_steady!(
             norm_R,
             norm_R / norm_R0,
             eq_norms,
+            eq_norms ./ eq_ref,
             ls_res.α,
             lin_res.n_iters,
             lin_res.jvp_evals,
             pc_rebuilt_any,
-            time() - t_start
+            limiter_frozen,
+            time() - t_start,
+            mem.rss_max_mib,
+            mem.rss_total_mib,
+            mem.heap_total_mib
         )
         push!(history, entry)
         logger !== nothing && log_step!(
@@ -254,8 +335,14 @@ function solve_steady!(
 
         if !converged
             cfl = lin_res.converged ?
-                  update_cfl(ptc, cfl_used, norm_R, norm_R_prev) :
+                  update_cfl(
+                ptc, cfl_used, norm_R, norm_R_prev;
+                α = ls_res.α, α_init = ls_cfg.α_init
+            ) :
                   shrink_cfl(ptc, cfl_used)
+            if ls_res.α < 0.5 * ls_cfg.α_init
+                force_rebuild = true
+            end
         end
     end
 
@@ -264,6 +351,7 @@ function solve_steady!(
         n_iters,
         cfl,
         norm_R0,
+        eq_ref,
         norm_R,
         norm_R / norm_R0,
         eq_norms,
@@ -271,6 +359,8 @@ function solve_steady!(
         total_jvp,
         total_pc,
         time() - t_start,
+        peak_rss_max,
+        peak_rss_total,
         history
     )
     logger !== nothing && finalize_logger!(logger, result)

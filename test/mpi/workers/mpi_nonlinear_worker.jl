@@ -8,7 +8,7 @@ rank = MPI.Comm_rank(comm)
 n_ranks = MPI.Comm_size(comm)
 
 cfg_path = joinpath(
-    @__DIR__, "..", "examples", "bump_channel_flow", "bump_channel_flow_config.yml"
+    @__DIR__, "..", "..", "..", "examples", "bump_channel_flow", "bump_channel_flow_config.yml"
 )
 cfg = load_config(cfg_path)
 
@@ -44,7 +44,7 @@ if rank == 0
     end
     @test isfile(joinpath(tmp_dir, "solver.log"))
     @test isfile(joinpath(tmp_dir, "residuals.csv"))
-    @test isfile(joinpath(tmp_dir, "convergence.html"))
+    @test isfile(joinpath(tmp_dir, "run_meta.json"))
 
     sim_serial = run_simulation(
         cfg, MPI.COMM_NULL; print_stdout = false, output_dir = joinpath(tmp_dir, "serial_ref")

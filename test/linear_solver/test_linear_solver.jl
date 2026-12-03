@@ -64,6 +64,7 @@ end
     cfg_path = joinpath(
         @__DIR__,
         "..",
+        "..",
         "examples",
         "bump_channel_flow",
         "bump_channel_flow_config.yml"
@@ -293,12 +294,39 @@ end
         true_rel = norm(w_chk .+ vec(R2)) / norm(vec(R2))
         @test true_rel < 1.0e-7
 
-        # Eisenstat-Walker & unsupported backend/preconditioner checks
-        ew = EisenstatWalkerCriterion(0.5, 0.9, 0.9, 2.0)
-        @test compute_forcing_term(ew, 1.0e-3, 0.0, 0.0) == 0.5
-        @test compute_forcing_term(ew, 1.0e-4, 1.0e-2, 0.5) >= 0.9 * 0.5^2
+        # Eisenstat-Walker (including α_prev < 0.5 safeguard) & unsupported backend checks
+        ew = EisenstatWalkerCriterion(0.1, 0.2, 0.9, 2.0, 1.0e-6)
+        @test compute_forcing_term(ew, 1.0e-3, 0.0, 0.0) == 0.1
+        @test compute_forcing_term(ew, 1.0e-4, 1.0e-2, 0.1) >= 1.0e-6
+        @test compute_forcing_term(ew, 0.99, 1.0, 0.08; α_prev = 0.25) <= 0.08
         @test compute_forcing_term(ConstRelativeResidualDrop(1.0e-4), 1.0, 2.0, 0.5) ==
               1.0e-4
+
+        # Frozen-limiter JVP matches FD of residual with Ψ frozen
+        R_base = zeros(Float64, 5, disc.n_owned)
+        compute_residual_2nd!(R_base, U, disc, ws; freeze_limiter = false)
+        op_frozen = JFNKLinearOperator(
+            U, Δτ, disc, ws; prec = ilu, order = 2, freeze_limiter = true)
+        w_f_jvp = compute_jvp!(similar(v), op_frozen, v; apply_prec = false)
+        ε = 1.0e-6
+        U_fp = copy(U)
+        U_fm = copy(U)
+        for i in 1:(disc.n_owned), q in 1:5
+
+            U_fp[q, i] += ε * v[5 * (i - 1) + q]
+            U_fm[q, i] -= ε * v[5 * (i - 1) + q]
+        end
+        R_fp = zeros(Float64, 5, disc.n_owned)
+        R_fm = zeros(Float64, 5, disc.n_owned)
+        compute_residual_2nd!(R_fp, U_fp, disc, ws; freeze_limiter = true)
+        compute_residual_2nd!(R_fm, U_fm, disc, ws; freeze_limiter = true)
+        w_f_fd = vec(R_fp .- R_fm) ./ (2 * ε)
+        for i in 1:(disc.n_owned), q in 1:5
+
+            idx = 5 * (i - 1) + q
+            w_f_fd[idx] += (disc.geom.volumes[i] / Δτ[i]) * v[idx]
+        end
+        @test norm(w_f_jvp - w_f_fd) / norm(w_f_fd) < 1.0e-7
 
         bad_lin = LinearSolverConfig(
             cfg.solver.linear_solver.backend,

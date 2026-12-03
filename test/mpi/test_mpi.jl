@@ -2,11 +2,11 @@ using Test
 using Euler3DImplicit: MPI
 
 @testset "MPI Distributed Mesh, Halo & Residual Equivalence" begin
-    proj_dir = normpath(joinpath(@__DIR__, ".."))
-    dist_worker = joinpath(@__DIR__, "mpi_distribute_worker.jl")
-    res_worker = joinpath(@__DIR__, "mpi_residual_worker.jl")
-    lin_worker = joinpath(@__DIR__, "mpi_linear_worker.jl")
-    nl_worker = joinpath(@__DIR__, "mpi_nonlinear_worker.jl")
+    proj_dir = normpath(joinpath(@__DIR__, "..", ".."))
+    dist_worker = joinpath(@__DIR__, "workers", "mpi_distribute_worker.jl")
+    res_worker = joinpath(@__DIR__, "workers", "mpi_residual_worker.jl")
+    lin_worker = joinpath(@__DIR__, "workers", "mpi_linear_worker.jl")
+    nl_worker = joinpath(@__DIR__, "workers", "mpi_nonlinear_worker.jl")
     julia_exe = Base.julia_cmd()
     mpi_cmd = MPI.mpiexec()
 

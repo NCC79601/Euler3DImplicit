@@ -5,12 +5,16 @@ function _residual_kernel!(
         ws::ResidualWorkspace{T},
         comm::MPI.Comm,
         order::Int,
-        exchange_halo::Bool
+        exchange_halo::Bool,
+        freeze_limiter::Bool
 ) where {T}
     if order == 1
         compute_residual_1st!(R, U, disc, ws, comm; exchange_halo = exchange_halo)
     else
-        compute_residual_2nd!(R, U, disc, ws, comm; exchange_halo = exchange_halo)
+        compute_residual_2nd!(
+            R, U, disc, ws, comm; exchange_halo = exchange_halo,
+            freeze_limiter = freeze_limiter
+        )
     end
     return nothing
 end
@@ -37,6 +41,7 @@ struct JFNKLinearOperator{T <: AbstractFloat, SD <: SpatialDiscretization{T}, P}
     order::Int
     include_time_term::Bool
     exchange_halo::Bool
+    freeze_limiter::Base.RefValue{Bool}
     eval_count::Base.RefValue{Int}
 end
 
@@ -49,7 +54,8 @@ function JFNKLinearOperator(
         comm::MPI.Comm = MPI.COMM_NULL,
         order::Int = disc.accuracy_order,
         include_time_term::Bool = true,
-        exchange_halo::Bool = true
+        exchange_halo::Bool = true,
+        freeze_limiter::Bool = false
 ) where {T <: AbstractFloat}
     n_owned = disc.n_owned
     n_local = disc.n_local
@@ -68,6 +74,7 @@ function JFNKLinearOperator(
         order,
         include_time_term,
         exchange_halo,
+        Ref(freeze_limiter),
         Ref(0)
     )
 end
@@ -109,6 +116,8 @@ function compute_jvp!(
         op.dU_buf[idx] = op.z_buf[idx]
     end
     fill!(op.dR_buf, zero(T))
+    freeze = op.freeze_limiter[]
+    freeze && fill!(op.dws.Ψ, zero(T))
 
     Enzyme.autodiff(
         Forward,
@@ -120,7 +129,8 @@ function compute_jvp!(
         Duplicated(op.ws, op.dws),
         Const(op.comm),
         Const(op.order),
-        Const(op.exchange_halo)
+        Const(op.exchange_halo),
+        Const(freeze)
     )
 
     if op.include_time_term

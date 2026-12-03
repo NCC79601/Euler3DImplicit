@@ -14,16 +14,20 @@ end
         ptc::AbstractPTCConfig,
         cfl::Float64,
         norm_R::Float64,
-        norm_R_prev::Float64,
+        norm_R_prev::Float64;
+        α::Float64 = 1.0,
+        α_init::Float64 = 1.0,
     ) -> Float64
 
-Advance the CFL number according to the configured PTC schedule.
+Advance the CFL number according to the configured PTC schedule and line-search step size `α`.
 """
 function update_cfl(
         ptc::AbstractPTCConfig,
         ::Float64,
         ::Float64,
-        ::Float64
+        ::Float64;
+        α::Float64 = 1.0,
+        α_init::Float64 = 1.0
 )::Float64
     error("`update_cfl` is not implemented for PTC strategy $(typeof(ptc)).")
 end
@@ -32,8 +36,15 @@ end
         ptc::SwitchedEvolutionRelaxationConfig,
         cfl::Float64,
         norm_R::Float64,
-        norm_R_prev::Float64
+        norm_R_prev::Float64;
+        α::Float64 = 1.0,
+        α_init::Float64 = 1.0
 )::Float64
+    if α < 0.5 * α_init
+        return shrink_cfl(ptc, cfl)
+    elseif α < α_init
+        return clamp(cfl, ptc.cfl_min, ptc.cfl_max)
+    end
     if !(isfinite(norm_R) && isfinite(norm_R_prev)) || norm_R <= 0.0 || norm_R_prev <= 0.0
         return clamp(cfl, ptc.cfl_min, ptc.cfl_max)
     end

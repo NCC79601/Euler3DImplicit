@@ -68,16 +68,24 @@ struct EisenstatWalkerCriterion <: AbstractConvergenceCriterion
     η_max::Float64
     γ_ew::Float64
     α_ew::Float64
+    η_min::Float64
+end
+
+function EisenstatWalkerCriterion(
+        η_init::Float64, η_max::Float64, γ_ew::Float64, α_ew::Float64
+)
+    return EisenstatWalkerCriterion(η_init, η_max, γ_ew, α_ew, 1.0e-6)
 end
 
 config_name(::Type{EisenstatWalkerCriterion}) = "eisenstat_walker"
 
 function from_config(::Type{EisenstatWalkerCriterion}, dict::AbstractDict)
-    η_init = parse_float(get(dict, "eta_init", 0.5), "eisenstat_walker.eta_init")
-    η_max = parse_float(get(dict, "eta_max", 0.9), "eisenstat_walker.eta_max")
+    η_init = parse_float(get(dict, "eta_init", 0.1), "eisenstat_walker.eta_init")
+    η_max = parse_float(get(dict, "eta_max", 0.1), "eisenstat_walker.eta_max")
     γ_ew = parse_float(get(dict, "gamma", 0.9), "eisenstat_walker.gamma")
     α_ew = parse_float(get(dict, "alpha", 2.0), "eisenstat_walker.alpha")
-    return EisenstatWalkerCriterion(η_init, η_max, γ_ew, α_ew)
+    η_min = parse_float(get(dict, "eta_min", 1.0e-6), "eisenstat_walker.eta_min")
+    return EisenstatWalkerCriterion(η_init, η_max, γ_ew, α_ew, η_min)
 end
 
 """
@@ -145,8 +153,26 @@ struct NonlinearSolverConfig{
     ptc::PTC
     line_search::LS
     preconditioner_lagging::LG
+    limiter_freezing::LimiterFreezingConfig
     convergence_criteria::C
     max_iterations::Int
+end
+
+function NonlinearSolverConfig(
+        ptc::PTC,
+        line_search::LS,
+        lagging::LG,
+        cc::C,
+        max_iter::Int
+) where {
+        PTC <: AbstractPTCConfig,
+        LS <: AbstractLineSearchConfig,
+        LG <: AbstractPreconditionerLagging,
+        C <: AbstractConvergenceCriterion
+}
+    return NonlinearSolverConfig(
+        ptc, line_search, lagging, LimiterFreezingConfig(), cc, max_iter
+    )
 end
 
 function NonlinearSolverConfig(dict::AbstractDict)
@@ -217,11 +243,20 @@ function NonlinearSolverConfig(dict::AbstractDict)
         field = "solver.nonlinear_solver.convergence_criteria.method"
     )
 
+    raw_freeze = get(dict, "limiter_freezing", nothing)
+    limiter_freezing = if raw_freeze === nothing
+        LimiterFreezingConfig()
+    elseif raw_freeze isa AbstractDict
+        LimiterFreezingConfig(raw_freeze)
+    else
+        throw(ConfigError("`solver.nonlinear_solver.limiter_freezing` must be a mapping."))
+    end
+
     max_iter = parse_int(
         get(dict, "max_iterations", 1000),
         "solver.nonlinear_solver.max_iterations"
     )
-    return NonlinearSolverConfig(ptc, line_search, lagging, cc, max_iter)
+    return NonlinearSolverConfig(ptc, line_search, lagging, limiter_freezing, cc, max_iter)
 end
 
 """

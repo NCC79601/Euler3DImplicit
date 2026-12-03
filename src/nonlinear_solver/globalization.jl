@@ -3,7 +3,7 @@
 
 Outcome returned by [`line_search!`](@ref), recording step acceptance, step size `α`,
 residual evaluations performed, final residual norm, per-equation norms, and whether a
-Kelley 3-point quadratic prediction step was accepted or proposed.
+Kelley 3-point quadratic prediction step was proposed.
 """
 struct LineSearchResult
     accepted::Bool
@@ -79,28 +79,80 @@ function check_state_positivity(
 )::Bool where {T}
     local_ok = true
     @inbounds for i in 1:n_owned
-        u1 = U[1, i]
-        u2 = U[2, i]
-        u3 = U[3, i]
-        u4 = U[4, i]
-        u5 = U[5, i]
+        u1, u2, u3, u4, u5 = U[1, i], U[2, i], U[3, i], U[4, i], U[5, i]
         if !(isfinite(u1) && isfinite(u2) && isfinite(u3) && isfinite(u4) &&
              isfinite(u5)) ||
            u1 <= zero(T)
             local_ok = false
             break
         end
-        Ui = SVector{5, T}(u1, u2, u3, u4, u5)
-        if pressure(Ui, gas) <= zero(T)
+        if pressure(SVector{5, T}(u1, u2, u3, u4, u5), gas) <= zero(T)
             local_ok = false
             break
         end
     end
-    if comm == MPI.COMM_NULL
-        return local_ok
+    comm == MPI.COMM_NULL && return local_ok
+    return MPI.Allreduce(local_ok ? Int32(1) : Int32(0), min, comm) == Int32(1)
+end
+
+"""
+    check_state_update(
+        U_try::AbstractMatrix{T},
+        U_curr::AbstractMatrix{T},
+        n_owned::Int,
+        gas::GasProperties,
+        max_rel_change::Float64,
+        comm::MPI.Comm = MPI.COMM_NULL,
+    ) -> Bool
+
+Verify across all MPI ranks that `U_try` is finite, positive (`ρ > 0`, `p > 0`), and
+does not drop density or pressure below `(1 - max_rel_change)` times `U_curr`.
+"""
+function check_state_update(
+        U_try::AbstractMatrix{T},
+        U_curr::AbstractMatrix{T},
+        n_owned::Int,
+        gas::GasProperties,
+        max_rel_change::Float64,
+        comm::MPI.Comm = MPI.COMM_NULL
+)::Bool where {T}
+    min_ratio = T(max(1.0 - max_rel_change, 0.0))
+    enforce_rel = max_rel_change < 1.0
+    local_ok = true
+    @inbounds for i in 1:n_owned
+        u1, u2, u3, u4, u5 = U_try[1, i], U_try[2, i], U_try[3, i], U_try[4, i], U_try[5, i]
+        if !(isfinite(u1) && isfinite(u2) && isfinite(u3) && isfinite(u4) &&
+             isfinite(u5)) ||
+           u1 <= zero(T)
+            local_ok = false
+            break
+        end
+        p_try = pressure(SVector{5, T}(u1, u2, u3, u4, u5), gas)
+        if p_try <= zero(T)
+            local_ok = false
+            break
+        end
+        if enforce_rel
+            c1 = U_curr[1, i]
+            p_curr = pressure(
+                SVector{5, T}(c1, U_curr[2, i], U_curr[3, i], U_curr[4, i], U_curr[5, i]),
+                gas
+            )
+            if u1 < min_ratio * c1 || p_try < min_ratio * p_curr
+                local_ok = false
+                break
+            end
+        end
     end
-    flag = local_ok ? Int32(1) : Int32(0)
-    return MPI.Allreduce(flag, min, comm) == Int32(1)
+    comm == MPI.COMM_NULL && return local_ok
+    return MPI.Allreduce(local_ok ? Int32(1) : Int32(0), min, comm) == Int32(1)
+end
+
+@inline function _smooth_rise_factor(
+        ls::BacktrackingLineSearchConfig, cfl::Float64
+)::Float64
+    (ls.μ_rise <= 1.0 || ls.cfl_ref <= 0.0) && return 1.0
+    return 1.0 + (ls.μ_rise - 1.0) * exp(-(cfl / ls.cfl_ref)^2)
 end
 
 @inline function _kelley_quadratic_step(
@@ -135,21 +187,23 @@ function line_search!(
         ::ResidualWorkspace{T},
         ::Float64,
         ::Float64,
-        ::Int,
+        ::Float64,
         ls::AbstractLineSearchConfig,
-        ::MPI.Comm = MPI.COMM_NULL
+        ::MPI.Comm = MPI.COMM_NULL;
+        freeze_limiter::Bool = false
 )::LineSearchResult where {T}
     error("Line search strategy $(typeof(ls)) is not implemented yet.")
 end
 
 """
     line_search!(
-        U_try, R_try, U, ΔU, disc, ws, norm_R_curr, cfl, iter, ls, comm,
+        U_try, R_try, U, ΔU, disc, ws, norm_R_curr, norm_R_ref, cfl, ls, comm;
+        freeze_limiter = false,
     ) -> LineSearchResult
 
-Perform positivity-preserving backtracking line search with optional Kelley 3-point
-quadratic step prediction and early-PTC finite residual rise allowance. On acceptance,
-`U_try` and `R_try` hold the accepted state and residual.
+Perform Zhang-Hager non-monotone positivity- and relative-update-constrained backtracking
+line search with Gaussian smooth CFL rise envelope and optional Kelley 3-point quadratic
+step prediction.
 """
 function line_search!(
         U_try::AbstractMatrix{T},
@@ -159,13 +213,14 @@ function line_search!(
         disc::SpatialDiscretization{T},
         ws::ResidualWorkspace{T},
         norm_R_curr::Float64,
+        norm_R_ref::Float64,
         cfl::Float64,
-        iter::Int,
         ls::BacktrackingLineSearchConfig,
-        comm::MPI.Comm = MPI.COMM_NULL
+        comm::MPI.Comm = MPI.COMM_NULL;
+        freeze_limiter::Bool = false
 )::LineSearchResult where {T}
     n_owned = disc.n_owned
-    early_mode = (cfl < ls.cfl_rise_threshold) || (iter <= ls.max_rise_iter)
+    μ_eff = _smooth_rise_factor(ls, cfl)
 
     α = ls.α_init
     prev_α = NaN
@@ -181,20 +236,18 @@ function line_search!(
             end
         end
 
-        if check_state_positivity(U_try, n_owned, disc.gas, comm)
-            compute_residual!(R_try, U_try, disc, ws, comm)
+        if check_state_update(U_try, U, n_owned, disc.gas, ls.max_rel_change, comm)
+            compute_residual!(R_try, U_try, disc, ws, comm; freeze_limiter = freeze_limiter)
             n_evals += 1
             norm_try, eq_try = compute_residual_norms(R_try, n_owned, comm)
-            ok = if isfinite(norm_try)
-                if early_mode
-                    norm_try <= ls.μ_rise * norm_R_curr
-                else
-                    norm_try <= (1.0 - ls.c1 * α) * norm_R_curr
-                end
-            else
-                false
-            end
-            if ok
+            # Apply the low-CFL rise envelope only to the current residual norm; never inflate
+            # the Zhang-Hager non-monotone reference `norm_R_ref` so strict Lyapunov descent
+            # holds once the Gaussian envelope vanishes below `c1`.
+            rhs = max(
+                (1.0 - ls.c1 * α) * norm_R_ref,
+                (μ_eff - 1.0) > ls.c1 ? μ_eff * norm_R_curr : 0.0
+            )
+            if isfinite(norm_try) && norm_try <= rhs
                 return LineSearchResult(true, α, n_evals, norm_try, eq_try, used_quadratic)
             end
 
@@ -216,7 +269,6 @@ function line_search!(
             prev_ϕ = ϕ_curr
             α = α_next
         else
-            # Invalid physical state invalidates prior quadratic interpolation points.
             prev_α = NaN
             prev_ϕ = NaN
             α *= ls.shrink
@@ -227,4 +279,24 @@ function line_search!(
 
     zero_eq = SVector{5, Float64}(0.0, 0.0, 0.0, 0.0, 0.0)
     return LineSearchResult(false, 0.0, n_evals, Inf, zero_eq, used_quadratic)
+end
+
+function line_search!(
+        U_try::AbstractMatrix{T},
+        R_try::AbstractMatrix{T},
+        U::AbstractMatrix{T},
+        ΔU::AbstractMatrix{T},
+        disc::SpatialDiscretization{T},
+        ws::ResidualWorkspace{T},
+        norm_R_curr::Float64,
+        cfl::Float64,
+        ::Int,
+        ls::AbstractLineSearchConfig,
+        comm::MPI.Comm = MPI.COMM_NULL;
+        freeze_limiter::Bool = false
+)::LineSearchResult where {T}
+    return line_search!(
+        U_try, R_try, U, ΔU, disc, ws, norm_R_curr, norm_R_curr, cfl, ls, comm;
+        freeze_limiter = freeze_limiter
+    )
 end

@@ -83,5 +83,11 @@ using Euler3DImplicit: SMatrix, SVector, ldiv!
         JET.@test_opt compute_residual_norms(arr, 1, Euler3DImplicit.MPI.COMM_NULL)
         U_pos = repeat(Vector(primitive_to_conservative(W, gas)), 1, 1)
         JET.@test_opt check_state_positivity(U_pos, 1, gas, Euler3DImplicit.MPI.COMM_NULL)
+        JET.@test_opt check_state_update(
+            U_pos, U_pos, 1, gas, 0.5, Euler3DImplicit.MPI.COMM_NULL)
+        ls_cfg = BacktrackingLineSearchConfig(1.0, 1.0e-4, 0.5, 10)
+        JET.@test_opt Euler3DImplicit._smooth_rise_factor(ls_cfg, 5.0)
+        eq0 = SVector(1.0, 0.0, 0.0, 0.5, 2.0)
+        JET.@test_opt compute_eq_ref_scales(eq0, 2.3)
     end
 end

@@ -194,27 +194,57 @@ function run_simulation(
             out.write_vtk,
             isempty(out.log_file) ? "" : joinpath(dir, basename(out.log_file)),
             isempty(out.history_file) ? "" : joinpath(dir, basename(out.history_file)),
-            out.write_html_report,
-            isempty(out.html_report) ? "" : joinpath(dir, basename(out.html_report)),
             out.print_interval,
+            out.header_interval,
             out.terminal_plot
         )
         SimulationConfig(cfg.metadata, cfg.mesh, cfg.physics, cfg.solver, new_out)
     end
 
+    is_root = comm == MPI.COMM_NULL || MPI.Comm_rank(comm) == 0
+    n_ranks = comm == MPI.COMM_NULL ? 1 : MPI.Comm_size(comm)
+    logger = ResidualLogger(eff_cfg, comm; print_stdout = print_stdout)
+
+    if eff_cfg.solver.parallel.processes > 1 && n_ranks == 1
+        log_warn!(
+            logger,
+            "Config specifies `solver.parallel.processes = $(eff_cfg.solver.parallel.processes)` but Julia was launched on 1 rank. Use `julia --project=. tools/run.jl <config.yml>` or `mpiexec` for MPI parallelism."
+        )
+    end
+
+    t0 = time()
+    log_info!(
+        logger,
+        "Reading mesh, matching periodic pairs & partitioning across $(n_ranks) rank(s)..."
+    )
     dmesh = distribute_mesh(eff_cfg, comm)
+    log_info!(
+        logger,
+        @sprintf("Distributed mesh ready: global_DOFs=%d (%.2fs).", dmesh.n_global_dofs,
+            time() - t0)
+    )
+
+    t1 = time()
+    log_info!(logger, "Building median-dual geometry, WLSQ operators & boundary patches...")
     disc = build_spatial_discretization(dmesh, eff_cfg, comm)
     ws = ResidualWorkspace(dmesh)
     U = Matrix{Float64}(undef, 5, dmesh.n_local)
     initialize_flow!(U, eff_cfg, disc)
+    log_info!(
+        logger,
+        @sprintf("Spatial discretization & flow initialization ready (%.2fs).",
+            time() - t1)
+    )
 
-    logger = ResidualLogger(eff_cfg, comm; print_stdout = print_stdout)
     result = solve_steady!(U, disc, ws, eff_cfg, comm; logger = logger)
 
     vtk_files = String[]
     if eff_cfg.output.write_vtk
+        t2 = time()
         vtk_prefix = joinpath(eff_cfg.output.directory, eff_cfg.output.vtk_prefix)
+        log_info!(logger, "Exporting dimensional VTK solution to $(vtk_prefix)...")
         vtk_files = export_solution_vtk(vtk_prefix, dmesh, disc, U, comm)
+        log_info!(logger, @sprintf("VTK export completed in %.2fs.", time() - t2))
     end
     return (dmesh = dmesh, disc = disc, U = U, result = result, vtk_files = vtk_files)
 end

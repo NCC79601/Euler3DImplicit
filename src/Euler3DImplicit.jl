@@ -74,9 +74,8 @@ include("linear_solver/jacobian/bc/slip_wall.jl")
 include("linear_solver/preconditioners/block_ilu0.jl")
 include("linear_solver/jvp_operator.jl")
 include("linear_solver/backends/krylov_gmres.jl")
-include("utils/numerics/ks_smooth.jl")
 include("utils/logger.jl")
-include("utils/plotting.jl")
+include("utils/braille_plot.jl")
 include("nonlinear_solver/newton_ptc.jl")
 include("nonlinear_solver/driver.jl")
 
@@ -130,6 +129,8 @@ export ConfigError,
        ILUPreconditionerConfig,
        ConstRelativeResidualDrop,
        EisenstatWalkerCriterion,
+       AdaptiveLagging,
+       LimiterFreezingConfig,
        SwitchedEvolutionRelaxationConfig,
        BacktrackingLineSearchConfig,
        NoLagging,
@@ -241,16 +242,17 @@ export GasProperties,
        LineSearchResult,
        compute_residual_norms,
        check_state_positivity,
+       check_state_update,
        line_search!,
        NonlinearHistoryEntry,
        NonlinearSolveResult,
        ResidualLogger,
+       compute_eq_ref_scales,
+       query_memory_mib,
        render_braille_residual_plot,
        solve_steady!,
        compute_boundary_integrals,
        run_simulation,
-       export_solution_vtk,
-       ks_max,
-       ks_min
+       export_solution_vtk
 
 end # module Euler3DImplicit

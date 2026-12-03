@@ -24,6 +24,7 @@ end
     cfg_path = joinpath(
         @__DIR__,
         "..",
+        "..",
         "examples",
         "bump_channel_flow",
         "bump_channel_flow_config.yml"

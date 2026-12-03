@@ -175,6 +175,11 @@ function validate_config(cfg::SimulationConfig)
         throw(ConfigError("`solver.parallel.processes` must be >= 1."))
     sol.linear_solver.max_iterations >= 1 ||
         throw(ConfigError("Linear solver max_iterations must be >= 1."))
+    lin_cc = sol.linear_solver.convergence_criteria
+    if lin_cc isa EisenstatWalkerCriterion
+        0.0 < lin_cc.η_min <= lin_cc.η_init <= lin_cc.η_max <= 1.0 ||
+            throw(ConfigError("`eisenstat_walker` must satisfy 0 < eta_min <= eta_init <= eta_max <= 1."))
+    end
 
     ptc = sol.nonlinear_solver.ptc
     if ptc isa SwitchedEvolutionRelaxationConfig
@@ -198,18 +203,42 @@ function validate_config(cfg::SimulationConfig)
         ls.max_steps >= 1 || throw(ConfigError("`line_search.max_steps` must be >= 1."))
         0.0 <= ls.c1 < 1.0 || throw(ConfigError("`line_search.c1` must be in [0, 1)."))
         ls.μ_rise >= 1.0 || throw(ConfigError("`line_search.mu_rise` must be >= 1."))
-        ls.cfl_rise_threshold >= 0.0 ||
-            throw(ConfigError("`line_search.cfl_rise_threshold` must be >= 0."))
-        ls.max_rise_iter >= 0 ||
-            throw(ConfigError("`line_search.max_rise_iter` must be >= 0."))
+        ls.cfl_ref >= 0.0 || throw(ConfigError("`line_search.cfl_ref` must be >= 0."))
+        ls.nonmonotone_window >= 1 ||
+            throw(ConfigError("`line_search.nonmonotone_window` must be >= 1."))
+        0.0 < ls.max_rel_change <= 1.0 ||
+            throw(ConfigError("`line_search.max_rel_change` must be in (0, 1]."))
         0.0 < ls.σ_min <= ls.σ_max < 1.0 ||
             throw(ConfigError("`line_search.quadratic_safeguard` must satisfy 0 < sigma_min <= sigma_max < 1."))
     end
+
+    lag = sol.nonlinear_solver.preconditioner_lagging
+    if lag isa FixedIntervalLagging
+        lag.interval >= 1 ||
+            throw(ConfigError("`preconditioner_lagging.interval` must be >= 1."))
+    elseif lag isa AdaptiveLagging
+        lag.max_interval >= 1 ||
+            throw(ConfigError("`preconditioner_lagging.max_interval` must be >= 1."))
+        lag.gmres_ratio_threshold > 1.0 ||
+            throw(ConfigError("`preconditioner_lagging.gmres_ratio_threshold` must be > 1."))
+        lag.gmres_abs_threshold >= 1 ||
+            throw(ConfigError("`preconditioner_lagging.gmres_abs_threshold` must be >= 1."))
+        lag.cfl_ratio_threshold > 1.0 ||
+            throw(ConfigError("`preconditioner_lagging.cfl_ratio_threshold` must be > 1."))
+    end
+
+    lf = sol.nonlinear_solver.limiter_freezing
+    lf.residual_threshold > 0.0 ||
+        throw(ConfigError("`limiter_freezing.residual_threshold` must be > 0."))
+    lf.min_iterations >= 0 ||
+        throw(ConfigError("`limiter_freezing.min_iterations` must be >= 0."))
 
     sol.nonlinear_solver.max_iterations >= 1 ||
         throw(ConfigError("Nonlinear solver max_iterations must be >= 1."))
     cfg.output.print_interval >= 1 ||
         throw(ConfigError("`output.print_interval` must be >= 1."))
+    cfg.output.header_interval >= 0 ||
+        throw(ConfigError("`output.header_interval` must be >= 0."))
 
     return nothing
 end

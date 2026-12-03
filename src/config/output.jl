@@ -1,4 +1,4 @@
-function _resolve_output_file(raw_val, dir::AbstractString, default_name::String)::String
+function _resolve_output_file(raw_val, dir::AbstractString)::String
     raw_val === nothing && return ""
     s = strip(String(raw_val))
     isempty(s) && return ""
@@ -18,7 +18,7 @@ end
 """
     OutputConfig
 
-Solution export, convergence logging, and visualization configuration.
+Solution export, convergence logging, and terminal visualization configuration.
 """
 struct OutputConfig
     directory::String
@@ -26,9 +26,8 @@ struct OutputConfig
     write_vtk::Bool
     log_file::String
     history_file::String
-    write_html_report::Bool
-    html_report::String
     print_interval::Int
+    header_interval::Int
     terminal_plot::Bool
 end
 
@@ -41,17 +40,10 @@ function OutputConfig(
     dir = isabspath(raw_dir) ? raw_dir : normpath(joinpath(base_dir, raw_dir))
     vtk_prefix = String(get(dict, "vtk_prefix", case_name))
     write_vtk = _parse_bool(get(dict, "write_vtk", true), "output.write_vtk")
-    log_file = _resolve_output_file(get(dict, "log_file", "solver.log"), dir, "solver.log")
-    history_file = _resolve_output_file(
-        get(dict, "history_file", "residuals.csv"), dir, "residuals.csv"
-    )
-    write_html_report = _parse_bool(
-        get(dict, "write_html_report", true), "output.write_html_report"
-    )
-    html_report = _resolve_output_file(
-        get(dict, "html_report", "convergence.html"), dir, "convergence.html"
-    )
+    log_file = _resolve_output_file(get(dict, "log_file", "solver.log"), dir)
+    history_file = _resolve_output_file(get(dict, "history_file", "residuals.csv"), dir)
     print_interval = parse_int(get(dict, "print_interval", 1), "output.print_interval")
+    header_interval = parse_int(get(dict, "header_interval", 50), "output.header_interval")
     terminal_plot = _parse_bool(get(dict, "terminal_plot", true), "output.terminal_plot")
     return OutputConfig(
         dir,
@@ -59,9 +51,8 @@ function OutputConfig(
         write_vtk,
         log_file,
         history_file,
-        write_html_report,
-        html_report,
         print_interval,
+        header_interval,
         terminal_plot
     )
 end

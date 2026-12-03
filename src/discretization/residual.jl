@@ -299,26 +299,29 @@ function compute_residual_2nd!(
         disc::SpatialDiscretization{T},
         ws::ResidualWorkspace{T},
         comm::MPI.Comm = MPI.COMM_NULL;
-        exchange_halo::Bool = true
+        exchange_halo::Bool = true,
+        freeze_limiter::Bool = false
 ) where {T}
     fill!(R, zero(T))
     exchange_halo && halo_exchange!(U, disc.halo_plan, comm)
     conservative_to_primitive!(ws.W, U, disc.gas)
 
     compute_gradients!(ws.∇W, ws.W, disc.wlsq)
-    compute_limiters!(
-        ws.Ψ,
-        ws.W_min,
-        ws.W_max,
-        ws.W,
-        ws.∇W,
-        disc.wlsq,
-        disc.geom,
-        disc.limiter
-    )
+    if !freeze_limiter
+        compute_limiters!(
+            ws.Ψ,
+            ws.W_min,
+            ws.W_max,
+            ws.W,
+            ws.∇W,
+            disc.wlsq,
+            disc.geom,
+            disc.limiter
+        )
+    end
     if exchange_halo
         halo_exchange!(reshape(ws.∇W, 15, disc.n_local), disc.halo_plan, comm)
-        halo_exchange!(ws.Ψ, disc.halo_plan, comm)
+        !freeze_limiter && halo_exchange!(ws.Ψ, disc.halo_plan, comm)
     end
 
     _accumulate_edges_2nd!(R, ws.W, ws.∇W, ws.Ψ, disc)
@@ -334,6 +337,7 @@ end
         ws::ResidualWorkspace{T},
         comm::MPI.Comm=MPI.COMM_NULL;
         exchange_halo::Bool=true,
+        freeze_limiter::Bool=false,
     )
 
 Dispatch to 1st-order or 2nd-order residual assembly according to `disc.accuracy_order`.
@@ -344,12 +348,16 @@ function compute_residual!(
         disc::SpatialDiscretization{T},
         ws::ResidualWorkspace{T},
         comm::MPI.Comm = MPI.COMM_NULL;
-        exchange_halo::Bool = true
+        exchange_halo::Bool = true,
+        freeze_limiter::Bool = false
 ) where {T}
     if disc.accuracy_order == 1
         return compute_residual_1st!(R, U, disc, ws, comm; exchange_halo = exchange_halo)
     elseif disc.accuracy_order == 2
-        return compute_residual_2nd!(R, U, disc, ws, comm; exchange_halo = exchange_halo)
+        return compute_residual_2nd!(
+            R, U, disc, ws, comm; exchange_halo = exchange_halo,
+            freeze_limiter = freeze_limiter
+        )
     end
     error("Unsupported accuracy_order $(disc.accuracy_order).")
 end

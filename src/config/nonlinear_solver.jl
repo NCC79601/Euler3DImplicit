@@ -43,8 +43,8 @@ end
 """
     BacktrackingLineSearchConfig <: AbstractLineSearchConfig
 
-Positivity-preserving backtracking line search with optional Kelley 3-point
-quadratic step prediction and early-PTC residual rise allowance.
+Zhang-Hager non-monotone positivity- and relative-change-constrained backtracking line
+search with smooth CFL rise envelope and optional Kelley 3-point quadratic step prediction.
 """
 struct BacktrackingLineSearchConfig <: AbstractLineSearchConfig
     α_init::Float64
@@ -53,8 +53,9 @@ struct BacktrackingLineSearchConfig <: AbstractLineSearchConfig
     max_steps::Int
     c1::Float64
     μ_rise::Float64
-    cfl_rise_threshold::Float64
-    max_rise_iter::Int
+    cfl_ref::Float64
+    nonmonotone_window::Int
+    max_rel_change::Float64
     use_quadratic_model::Bool
     σ_min::Float64
     σ_max::Float64
@@ -74,7 +75,8 @@ function BacktrackingLineSearchConfig(
         1.0e-4,
         1.5,
         10.0,
-        10,
+        5,
+        0.5,
         true,
         0.1,
         0.5
@@ -90,10 +92,13 @@ function from_config(::Type{BacktrackingLineSearchConfig}, dict::AbstractDict)
     max_steps = parse_int(get(dict, "max_steps", 10), "line_search.max_steps")
     c1 = parse_float(get(dict, "c1", 1.0e-4), "line_search.c1")
     μ_rise = parse_float(get(dict, "mu_rise", 1.5), "line_search.mu_rise")
-    cfl_rise_threshold = parse_float(
-        get(dict, "cfl_rise_threshold", 10.0), "line_search.cfl_rise_threshold"
+    raw_cfl_ref = haskey(dict, "cfl_ref") ? dict["cfl_ref"] :
+                  get(dict, "cfl_rise_threshold", 10.0)
+    cfl_ref = parse_float(raw_cfl_ref, "line_search.cfl_ref")
+    nonmonotone_window = parse_int(
+        get(dict, "nonmonotone_window", 5), "line_search.nonmonotone_window"
     )
-    max_rise_iter = parse_int(get(dict, "max_rise_iter", 10), "line_search.max_rise_iter")
+    max_rel_change = parse_float(get(dict, "max_rel_change", 0.5), "line_search.max_rel_change")
     use_quadratic_model = _parse_bool(
         get(dict, "use_quadratic_model", true), "line_search.use_quadratic_model"
     )
@@ -110,8 +115,9 @@ function from_config(::Type{BacktrackingLineSearchConfig}, dict::AbstractDict)
         max_steps,
         c1,
         μ_rise,
-        cfl_rise_threshold,
-        max_rise_iter,
+        cfl_ref,
+        nonmonotone_window,
+        max_rel_change,
         use_quadratic_model,
         σ_min,
         σ_max
@@ -142,4 +148,60 @@ config_name(::Type{FixedIntervalLagging}) = "fixed_interval"
 function from_config(::Type{FixedIntervalLagging}, dict::AbstractDict)
     interval = parse_int(get(dict, "interval", 5), "preconditioner_lagging.interval")
     return FixedIntervalLagging(interval)
+end
+
+"""
+    AdaptiveLagging <: AbstractPreconditionerLagging
+
+Rebuild and refactorize the preconditioner dynamically when GMRES iterations degrade,
+CFL shifts significantly, line search shrinks strongly, or `max_interval` is reached.
+"""
+struct AdaptiveLagging <: AbstractPreconditionerLagging
+    max_interval::Int
+    gmres_ratio_threshold::Float64
+    gmres_abs_threshold::Int
+    cfl_ratio_threshold::Float64
+end
+
+config_name(::Type{AdaptiveLagging}) = "adaptive"
+
+function from_config(::Type{AdaptiveLagging}, dict::AbstractDict)
+    max_interval = parse_int(get(dict, "max_interval", 10), "preconditioner_lagging.max_interval")
+    gmres_ratio = parse_float(
+        get(dict, "gmres_ratio_threshold", 1.5),
+        "preconditioner_lagging.gmres_ratio_threshold"
+    )
+    gmres_abs = parse_int(
+        get(dict, "gmres_abs_threshold", 40),
+        "preconditioner_lagging.gmres_abs_threshold"
+    )
+    cfl_ratio = parse_float(
+        get(dict, "cfl_ratio_threshold", 2.0),
+        "preconditioner_lagging.cfl_ratio_threshold"
+    )
+    return AdaptiveLagging(max_interval, gmres_ratio, gmres_abs, cfl_ratio)
+end
+
+"""
+    LimiterFreezingConfig
+
+Optional steady-state limiter-freezing settings to help eliminate limit cycles across shocks.
+"""
+struct LimiterFreezingConfig
+    enabled::Bool
+    residual_threshold::Float64
+    min_iterations::Int
+end
+
+LimiterFreezingConfig() = LimiterFreezingConfig(false, 1.0e-4, 20)
+
+function LimiterFreezingConfig(dict::AbstractDict)
+    enabled = _parse_bool(get(dict, "enabled", false), "limiter_freezing.enabled")
+    residual_threshold = parse_float(
+        get(dict, "residual_threshold", 1.0e-4), "limiter_freezing.residual_threshold"
+    )
+    min_iterations = parse_int(
+        get(dict, "min_iterations", 20), "limiter_freezing.min_iterations"
+    )
+    return LimiterFreezingConfig(enabled, residual_threshold, min_iterations)
 end
