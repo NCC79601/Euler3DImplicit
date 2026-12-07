@@ -35,12 +35,9 @@ function _outlet_mean_pressure_from_U(
         p_area_loc += p_i * area
         area_loc += area
     end
-    if comm != MPI.COMM_NULL
-        p_area_glob = MPI.Allreduce(p_area_loc, +, comm)
-        area_glob = MPI.Allreduce(area_loc, +, comm)
-        return area_glob > zero(T) ? p_area_glob / area_glob : zero(T)
-    end
-    return area_loc > zero(T) ? p_area_loc / area_loc : zero(T)
+    p_area_glob = _mpi_sum(p_area_loc, comm)
+    area_glob = _mpi_sum(area_loc, comm)
+    return area_glob > zero(T) ? p_area_glob / area_glob : zero(T)
 end
 
 function _assemble_bc_jac!(

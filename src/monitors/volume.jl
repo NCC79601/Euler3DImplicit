@@ -1,5 +1,6 @@
-function evaluate_monitor(
+function _evaluate_volume_monitor(
         rmon::ResolvedVolumeMonitor,
+        vols::AbstractVector{T},
         U::AbstractMatrix{T},
         disc::SpatialDiscretization{T},
         comm::MPI.Comm = MPI.COMM_NULL
@@ -8,7 +9,6 @@ function evaluate_monitor(
     field = rmon.field
     gas_nd = disc.gas
     ref = disc.ref
-    vols = disc.geom.volumes
     n_owned = disc.n_owned
     n_zero = zero(SVector{3, T})
     scale = T(field_reference_scale(field, ref))
@@ -58,6 +58,15 @@ function evaluate_monitor(
         return scale * (is_max ? (glob_ext + log_term) : (glob_ext - log_term))
     end
     error("Unsupported volume monitor type \"$mtype\".")
+end
+
+function evaluate_monitor(
+        rmon::ResolvedVolumeMonitor,
+        U::AbstractMatrix{T},
+        disc::SpatialDiscretization{T},
+        comm::MPI.Comm = MPI.COMM_NULL
+)::T where {T}
+    return _evaluate_volume_monitor(rmon, disc.geom.volumes, U, disc, comm)
 end
 
 function _evaluate_composite(

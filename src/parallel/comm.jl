@@ -262,3 +262,13 @@ function halo_accumulate!(
     (n_recv == 0 && n_send == 0) && return adj_data
     return _mpi_halo_accumulate!(adj_data, plan, comm, n_comp, n_recv, n_send)
 end
+
+@inline function _mpi_sum(val::T, comm::MPI.Comm)::T where {T}
+    comm == MPI.COMM_NULL && return val
+    return MPI.Allreduce(val, +, comm)
+end
+
+@inline function _mpi_extrema(val::T, is_max::Bool, comm::MPI.Comm)::T where {T}
+    comm == MPI.COMM_NULL && return val
+    return MPI.Allreduce(val, is_max ? max : min, comm)
+end
