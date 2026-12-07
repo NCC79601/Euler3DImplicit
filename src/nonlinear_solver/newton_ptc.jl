@@ -128,6 +128,9 @@ function solve_steady!(
     ΔU = zeros(T, 5, n_owned)
     Δτ = Vector{T}(undef, n_owned)
 
+    logger !== nothing &&
+        log_info!(logger, "Evaluating initial residual & allocating Jacobian / GMRES workspaces...")
+
     halo_exchange!(U, disc.halo_plan, comm)
     compute_residual!(
         R, U, disc, ws, comm; freeze_limiter = false, order = disc.accuracy_order
@@ -209,6 +212,8 @@ function solve_steady!(
     peak_rss_max = mem0.rss_max_mib
     peak_rss_total = mem0.rss_total_mib
 
+    logger !== nothing &&
+        log_info!(logger, "Entering Newton-PTC loop (step 1 includes first-run Enzyme AD compilation)...")
     logger !== nothing && log_header!(logger, n_ranks, n_dofs_glob)
     e0 = NonlinearHistoryEntry(
         0,

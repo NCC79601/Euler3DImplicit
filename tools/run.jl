@@ -1,5 +1,22 @@
-using Euler3DImplicit
-using Euler3DImplicit: MPI
+using MPI
+using Printf
+
+if "--mpi-worker" in ARGS
+    MPI.Init()
+    t_pkg = time()
+    if MPI.Comm_rank(MPI.COMM_WORLD) == 0
+        @info "MPI worker processes initialized; loading Euler3DImplicit..." ranks=MPI.Comm_size(MPI.COMM_WORLD)
+        flush(stderr)
+    end
+    using Euler3DImplicit
+    if MPI.Comm_rank(MPI.COMM_WORLD) == 0
+        @info @sprintf("Euler3DImplicit loaded (%.2fs); loading configuration...",
+            time() - t_pkg)
+        flush(stderr)
+    end
+else
+    using Euler3DImplicit
+end
 
 function _parse_cli_args(args::Vector{String})
     cfg_path = ""
@@ -44,7 +61,7 @@ end
 function main()
     opts = _parse_cli_args(ARGS)
     if opts.is_worker
-        MPI.Init()
+        MPI.Initialized() || MPI.Init()
         try
             run_simulation(opts.cfg_path, MPI.COMM_WORLD; output_dir = opts.output_dir)
         finally
