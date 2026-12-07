@@ -62,6 +62,43 @@ physics:
       pressure: 101325
       temperature: 300
 
+monitors:
+  - name: inlet_mass_flow_raw
+    type: mass_flow
+    patch_name: ["FlowDomain.Inlet"]
+    output: false
+  - name: inlet_mass_flow
+    type: abs
+    operand: inlet_mass_flow_raw
+  - name: outlet_mass_flow
+    type: mass_flow
+    patch_name: ["FlowDomain.Outlet"]
+  - name: inlet_p0
+    type: mass_flow_average
+    field: total_pressure
+    patch_name: ["FlowDomain.Inlet"]
+    output: false
+  - name: outlet_p0
+    type: mass_flow_average
+    field: total_pressure
+    patch_name: ["FlowDomain.Outlet"]
+    # output: false
+  - name: total_pressure_ratio
+    type: ratio
+    numerator: outlet_p0
+    denominator: inlet_p0
+    adjoint: true
+  - name: bump_drag
+    type: force
+    patch_name: ["FlowDomain.Wall_bump"]
+    direction: [0.0, 0.0, 1.0]
+    adjoint: true
+  - name: max_mach_ks
+    type: volume_ks_max
+    field: mach
+    ks_rho: 50.0
+    adjoint: false
+
 solver:
   parallel:
     processes: 4
@@ -112,7 +149,8 @@ solver:
       gmres_abs_threshold: 40
       cfl_ratio_threshold: 2.0
     first_order_startup:
-      enabled: true
+      # enabled: true
+      enabled: false
       max_iterations: 40
       residual_threshold: 1e-2
       cfl_max: 50.0
@@ -126,6 +164,12 @@ solver:
       method: const_relative_residual_drop
       value: 1e-10
     max_iterations: 2000
+  adjoint:
+    restart: 100
+    max_iterations: 500
+    tolerance: 1e-10
+    export_vtk: true
+    sensitivity_file: adjoint_sensitivities
 
 output:
   directory: ./output
@@ -133,6 +177,8 @@ output:
   write_vtk: true
   log_file: solver.log
   history_file: residuals.csv
+  monitor_file: monitors.csv
   print_interval: 1
+  monitor_interval: 1
   header_interval: 50
   terminal_plot: true

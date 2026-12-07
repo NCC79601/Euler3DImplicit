@@ -110,3 +110,21 @@ abstract type AbstractPreconditionerLagging end
 Abstract base type for pseudo-transient continuation (CFL evolution) strategies.
 """
 abstract type AbstractPTCConfig end
+
+"""
+    AbstractFieldQuantity
+
+Abstract base type for pointwise scalar physical field quantities evaluated by monitors
+(e.g., `PressureField`, `TotalPressureField`, `MachField`). Users can define custom
+subtypes implementing `config_name`, `from_config`, `evaluate_field`,
+`field_reference_scale`, and `field_unit`.
+"""
+abstract type AbstractFieldQuantity end
+
+"""
+    AbstractMonitorConfig
+
+Abstract base type for monitor configurations (`SurfaceMonitorConfig`,
+`VolumeMonitorConfig`, `CompositeMonitorConfig`).
+"""
+abstract type AbstractMonitorConfig end

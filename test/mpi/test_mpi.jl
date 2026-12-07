@@ -7,6 +7,7 @@ using Euler3DImplicit: MPI
     res_worker = joinpath(@__DIR__, "workers", "mpi_residual_worker.jl")
     lin_worker = joinpath(@__DIR__, "workers", "mpi_linear_worker.jl")
     nl_worker = joinpath(@__DIR__, "workers", "mpi_nonlinear_worker.jl")
+    mon_worker = joinpath(@__DIR__, "workers", "mpi_monitors_worker.jl")
     julia_exe = Base.julia_cmd()
     mpi_cmd = MPI.mpiexec()
 
@@ -29,6 +30,11 @@ using Euler3DImplicit: MPI
 
     @testset "MPI 4-Rank Steady Newton-PTC & Parallel PVTU" begin
         proc = run(`$mpi_cmd -n 4 $julia_exe --project=$proj_dir $nl_worker`)
+        @test success(proc)
+    end
+
+    @testset "MPI 4-Rank vs 1-Rank Monitor Equivalence" begin
+        proc = run(`$mpi_cmd -n 4 $julia_exe --project=$proj_dir $mon_worker`)
         @test success(proc)
     end
 end

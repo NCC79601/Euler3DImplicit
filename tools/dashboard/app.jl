@@ -47,18 +47,12 @@ function _safe_float(s::AbstractString, default::Float64 = NaN)::Float64
     return v === nothing ? default : v
 end
 
-"""
-    load_run_data(run_dir::AbstractString) -> NamedTuple
-
-Load `residuals.csv` and optional `run_meta.json` from `run_dir`, normalizing legacy runs
-dynamically if per-equation normalized columns are absent.
-"""
-function load_run_data(run_dir::AbstractString)
-    csv_path = joinpath(run_dir, "residuals.csv")
+function _parse_csv_columns(csv_path::AbstractString)
     lines = isfile(csv_path) ? readlines(csv_path) : String[]
     cols = Dict{String, Vector{Float64}}()
+    headers = String[]
     if length(lines) >= 2
-        headers = [strip(h) for h in split(lines[1], ',')]
+        headers = String[strip(h) for h in split(lines[1], ',')]
         for h in headers
             cols[h] = Float64[]
         end
@@ -71,6 +65,19 @@ function load_run_data(run_dir::AbstractString)
             end
         end
     end
+    return cols, headers
+end
+
+"""
+    load_run_data(run_dir::AbstractString) -> NamedTuple
+
+Load `residuals.csv`, optional `monitors.csv`, and optional `run_meta.json` from `run_dir`,
+normalizing legacy runs dynamically if per-equation normalized columns are absent.
+"""
+function load_run_data(run_dir::AbstractString)
+    cols, _ = _parse_csv_columns(joinpath(run_dir, "residuals.csv"))
+    mon_cols, mon_headers = _parse_csv_columns(joinpath(run_dir, "monitors.csv"))
+    mon_names = String[h for h in mon_headers if h != "iter"]
 
     # Backfill normalized equation columns cleanly for legacy Sprint 5 baseline CSVs.
     if haskey(cols, "norm_rho") && !haskey(cols, "rel_rho") && !isempty(cols["norm_rho"])
@@ -91,17 +98,58 @@ function load_run_data(run_dir::AbstractString)
 
     meta_path = joinpath(run_dir, "run_meta.json")
     meta = isfile(meta_path) ? JSON.parsefile(meta_path) : Dict{String, Any}()
-    return (cols = cols, meta = meta)
+    return (cols = cols, mon_cols = mon_cols, mon_names = mon_names, meta = meta)
+end
+
+function _discover_monitor_names(runs::AbstractVector)::Vector{String}
+    names = String[]
+    seen = Set{String}()
+    for rdir in runs
+        d = load_run_data(String(rdir))
+        for m in d.mon_names
+            if !(m in seen)
+                push!(seen, m)
+                push!(names, m)
+            end
+        end
+    end
+    return names
+end
+
+function _json_safe_values(
+        vals::AbstractVector{Float64};
+        positive_only::Bool = false
+)::Vector{Union{Float64, Nothing}}
+    out = Vector{Union{Float64, Nothing}}(undef, length(vals))
+    @inbounds for k in eachindex(vals)
+        v = vals[k]
+        ok = isfinite(v) && (!positive_only || v > 0.0)
+        out[k] = ok ? v : nothing
+    end
+    return out
+end
+
+function _as_string_vec(val)::Vector{String}
+    val === nothing && return String[]
+    return String[string(x) for x in val]
 end
 
 function _series_traces(
-        selected_runs, run_labels, series_keys, scale_mode, y_axis, skip_iter0::Bool)
+        selected_runs,
+        run_labels,
+        series_keys,
+        scale_mode,
+        y_axis,
+        skip_iter0::Bool,
+        selected_monitors::AbstractVector = String[]
+)
     palette = ("#0ea5e9", "#f97316", "#22c55e", "#a855f7", "#ef4444", "#eab308")
     dash_styles = ("solid", "dash", "dot", "dashdot")
     res_traces = Any[]
     cfl_traces = Any[]
     gmres_traces = Any[]
     mem_traces = Any[]
+    mon_traces = Any[]
 
     for (r_idx, rdir) in enumerate(selected_runs)
         d = load_run_data(rdir)
@@ -126,8 +174,7 @@ function _series_traces(
             end
             haskey(cols, col_name) || continue
             raw_y = cols[col_name][res_idx]
-            y_vals = y_axis == "log" ?
-                     Float64[(isfinite(v) && v > 0.0) ? v : NaN for v in raw_y] : raw_y
+            y_vals = _json_safe_values(raw_y; positive_only = (y_axis == "log"))
             push!(
                 res_traces,
                 (
@@ -145,32 +192,56 @@ function _series_traces(
         c_col = palette[mod1(r_idx, length(palette))]
         haskey(cols, "cfl") && push!(
             cfl_traces,
-            (x = iters, y = cols["cfl"], type = "scatter", mode = "lines",
+            (x = iters, y = _json_safe_values(cols["cfl"]; positive_only = true),
+                type = "scatter", mode = "lines",
                 name = "$(rname) CFL", line = (color = c_col, width = 2))
         )
         haskey(cols, "alpha") && push!(
             cfl_traces,
-            (x = iters, y = cols["alpha"], type = "scatter",
+            (x = iters, y = _json_safe_values(cols["alpha"]), type = "scatter",
                 mode = "lines", yaxis = "y2", name = "$(rname) alpha",
                 line = (color = c_col, dash = "dot", width = 1.6))
         )
         haskey(cols, "gmres_iters") && push!(
             gmres_traces,
-            (x = iters, y = cols["gmres_iters"], type = "scatter",
+            (x = iters, y = _json_safe_values(cols["gmres_iters"]), type = "scatter",
                 mode = "lines+markers", marker = (size = 4,),
                 name = "$(rname) GMRES", line = (color = c_col, width = 1.6))
         )
         haskey(cols, "rss_total_mib") && push!(
             mem_traces,
-            (x = iters, y = cols["rss_total_mib"], type = "scatter", mode = "lines",
+            (x = iters, y = _json_safe_values(cols["rss_total_mib"]),
+                type = "scatter",
+                mode = "lines",
                 name = "$(rname) RSS Total (MiB)", line = (color = c_col, width = 2))
         )
         haskey(cols, "heap_total_mib") && push!(
             mem_traces,
-            (x = iters, y = cols["heap_total_mib"], type = "scatter",
+            (x = iters, y = _json_safe_values(cols["heap_total_mib"]),
+                type = "scatter",
                 mode = "lines", name = "$(rname) Heap (MiB)",
                 line = (color = c_col, dash = "dash", width = 1.6))
         )
+
+        mon_cols = d.mon_cols
+        mon_iters = get(mon_cols, "iter", Float64[])
+        if !isempty(mon_iters)
+            for (m_idx, mname) in enumerate(selected_monitors)
+                haskey(mon_cols, mname) || continue
+                push!(
+                    mon_traces,
+                    (
+                        x = mon_iters,
+                        y = _json_safe_values(mon_cols[mname]),
+                        type = "scatter",
+                        mode = "lines",
+                        name = "$(rname) | $(mname)",
+                        line = (color = palette[mod1(m_idx, length(palette))],
+                            dash = lstyle, width = 2.0)
+                    )
+                )
+            end
+        end
     end
 
     res_fig = (
@@ -219,7 +290,19 @@ function _series_traces(
             uirevision = "keep"
         )
     )
-    return res_fig, cfl_fig, gmres_fig, mem_fig
+    mon_fig = (
+        data = mon_traces,
+        layout = (
+            title = isempty(mon_traces) ? "Monitors (no monitors.csv data)" :
+                    "Monitor History",
+            xaxis = (title = "Nonlinear Iteration",),
+            yaxis = (title = "Monitor Value", exponentformat = "e"),
+            hovermode = "x unified",
+            margin = (l = 65, r = 20, t = 40, b = 40),
+            uirevision = "keep"
+        )
+    )
+    return res_fig, cfl_fig, gmres_fig, mem_fig, mon_fig
 end
 
 function _summary_rows(selected_runs, run_labels)
@@ -255,6 +338,7 @@ end
 function build_dashboard_app(scan_root::AbstractString)
     app = dash()
     initial_runs = discover_runs(scan_root)
+    initial_monitors = _discover_monitor_names(initial_runs)
 
     app.layout = html_div(
         style = Dict("fontFamily" => "system-ui, sans-serif", "maxWidth" => "1500px",
@@ -290,6 +374,15 @@ function build_dashboard_app(scan_root::AbstractString)
                                 (label = "rho*E", value = "rhoE")
                             ],
                             value = ["global", "rho", "rhou", "rhov", "rhow", "rhoE"],
+                            labelStyle = Dict("display" => "inline-block", "marginRight" => "10px")
+                        )
+                    ]),
+                    html_div([
+                        html_b("Monitors"),
+                        dcc_checklist(
+                            id = "monitor-select",
+                            options = [(label = m, value = m) for m in initial_monitors],
+                            value = initial_monitors,
                             labelStyle = Dict("display" => "inline-block", "marginRight" => "10px")
                         )
                     ]),
@@ -344,7 +437,8 @@ function build_dashboard_app(scan_root::AbstractString)
                     dcc_graph(id = "res-graph", style = Dict("height" => "460px")),
                     dcc_graph(id = "cfl-graph", style = Dict("height" => "380px")),
                     dcc_graph(id = "gmres-graph", style = Dict("height" => "380px")),
-                    dcc_graph(id = "mem-graph", style = Dict("height" => "380px"))
+                    dcc_graph(id = "mem-graph", style = Dict("height" => "380px")),
+                    dcc_graph(id = "monitor-graph", style = Dict("height" => "380px"))
                 ]
             ),
             html_h4("Selected Runs Summary"),
@@ -370,7 +464,7 @@ function build_dashboard_app(scan_root::AbstractString)
         Input("live-poll", "value"),
         Input("poll-seconds", "value")
     ) do live_val, poll_sec
-        disabled = !("on" in live_val)
+        disabled = !("on" in _as_string_vec(live_val))
         parsed = if poll_sec isa Number
             Float64(poll_sec)
         elseif poll_sec === nothing
@@ -386,27 +480,38 @@ function build_dashboard_app(scan_root::AbstractString)
     callback!(
         app,
         Output("run-select", "options"),
+        Output("monitor-select", "options"),
         Output("res-graph", "figure"),
         Output("cfl-graph", "figure"),
         Output("gmres-graph", "figure"),
         Output("mem-graph", "figure"),
+        Output("monitor-graph", "figure"),
         Output("summary-table", "data"),
         Input("poll-timer", "n_intervals"),
         Input("run-select", "value"),
         Input("series-select", "value"),
+        Input("monitor-select", "value"),
         Input("scale-mode", "value"),
         Input("yaxis-mode", "value"),
         Input("skip-iter0", "value")
-    ) do _, sel_runs, sel_series, scale_mode, y_axis, skip_val
+    ) do _, sel_runs, sel_series, sel_monitors, scale_mode, y_axis, skip_val
         runs = discover_runs(scan_root)
         run_opts = [(label = relpath(r, scan_root), value = r) for r in runs]
         run_labels = Dict(r => relpath(r, scan_root) for r in runs)
-        active = isempty(sel_runs) ? runs : [r for r in sel_runs if r in runs]
-        skip_iter0 = "skip" in skip_val
-        res_f, cfl_f, gmres_f, mem_f = _series_traces(
-            active, run_labels, sel_series, scale_mode, y_axis, skip_iter0)
+        sel_r = _as_string_vec(sel_runs)
+        active = isempty(sel_r) ? runs : [r for r in sel_r if r in runs]
+        all_mons = _discover_monitor_names(active)
+        mon_opts = [(label = m, value = m) for m in all_mons]
+        sel_s = _as_string_vec(sel_series)
+        sel_m = _as_string_vec(sel_monitors)
+        active_mons = isempty(sel_m) ? all_mons : [m for m in sel_m if m in all_mons]
+        skip_iter0 = "skip" in _as_string_vec(skip_val)
+        smode = scale_mode === nothing ? "norm" : string(scale_mode)
+        ymode = y_axis === nothing ? "log" : string(y_axis)
+        res_f, cfl_f, gmres_f, mem_f, mon_f = _series_traces(
+            active, run_labels, sel_s, smode, ymode, skip_iter0, active_mons)
         tbl = _summary_rows(active, run_labels)
-        return run_opts, res_f, cfl_f, gmres_f, mem_f, tbl
+        return run_opts, mon_opts, res_f, cfl_f, gmres_f, mem_f, mon_f, tbl
     end
 
     return app

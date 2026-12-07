@@ -144,6 +144,23 @@ function parse_int(val, field::AbstractString)::Int
 end
 
 """
+    parse_bool(val, field::AbstractString) -> Bool
+
+Convert a boolean value or string (`"true"`/`"false"`) from YAML into `Bool`.
+"""
+function parse_bool(val, field::AbstractString)::Bool
+    val isa Bool && return val
+    if val isa AbstractString
+        low = lowercase(strip(val))
+        low == "true" && return true
+        low == "false" && return false
+    end
+    throw(ConfigError("Expected a boolean for `$field`, got $(repr(val))."))
+end
+
+@inline _parse_bool(val, field::AbstractString)::Bool = parse_bool(val, field)
+
+"""
     parse_vec3(val, field::AbstractString) -> SVector{3, Float64}
 
 Parse a 3-element YAML sequence into an `SVector{3, Float64}`.

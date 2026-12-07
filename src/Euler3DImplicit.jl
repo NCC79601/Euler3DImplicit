@@ -27,6 +27,7 @@ include("config/registry.jl")
 include("config/mesh.jl")
 include("config/bc.jl")
 include("config/physics.jl")
+include("config/monitors.jl")
 include("config/output.jl")
 include("config/nonlinear_solver.jl")
 include("config/solver.jl")
@@ -74,6 +75,11 @@ include("linear_solver/jacobian/bc/slip_wall.jl")
 include("linear_solver/preconditioners/block_ilu0.jl")
 include("linear_solver/jvp_operator.jl")
 include("linear_solver/backends/krylov_gmres.jl")
+include("monitors/fields.jl")
+include("monitors/resolve.jl")
+include("monitors/surface.jl")
+include("monitors/volume.jl")
+include("monitors/manager.jl")
 include("utils/logger.jl")
 include("utils/braille_plot.jl")
 include("nonlinear_solver/newton_ptc.jl")
@@ -94,7 +100,9 @@ export AbstractMeshReader,
        AbstractConvergenceCriterion,
        AbstractLineSearchConfig,
        AbstractPreconditionerLagging,
-       AbstractPTCConfig
+       AbstractPTCConfig,
+       AbstractFieldQuantity,
+       AbstractMonitorConfig
 
 # Configuration API
 export ConfigError,
@@ -196,6 +204,39 @@ export GasProperties,
        WLSQOperators,
        ResidualWorkspace,
        SpatialDiscretization,
+       AdjointSolverConfig,
+       SurfaceMonitorConfig,
+       VolumeMonitorConfig,
+       CompositeMonitorConfig,
+       DensityField,
+       PressureField,
+       TemperatureField,
+       MachField,
+       TotalPressureField,
+       TotalTemperatureField,
+       EntropyField,
+       EnthalpyField,
+       TotalEnthalpyField,
+       DynamicPressureField,
+       VelocityXField,
+       VelocityYField,
+       VelocityZField,
+       VelocityMagField,
+       NormalVelocityField,
+       ResolvedSurfaceMonitor,
+       ResolvedVolumeMonitor,
+       ResolvedCompositeMonitor,
+       MonitorManager,
+       has_adjoint_monitors,
+       parse_monitors,
+       evaluate_field,
+       field_reference_scale,
+       field_unit,
+       resolve_monitors,
+       evaluate_monitor,
+       evaluate_monitors,
+       record_monitors!,
+       latest_monitor_values,
        pressure,
        sound_speed,
        total_energy,

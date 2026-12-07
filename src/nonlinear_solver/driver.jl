@@ -1,76 +1,3 @@
-function _bc_discrete_mass_flux(
-        Wi::SVector{5, Float64},
-        S_nd::SVector{3, Float64},
-        n::SVector{3, Float64},
-        bc::InletBC,
-        flux::AbstractFlux,
-        gas::GasProperties,
-        ::Float64
-)::Float64
-    Wb = _inlet_boundary_state(Wi, n, bc, gas)
-    return compute_flux(flux, Wi, Wb, S_nd, gas)[1]
-end
-
-function _bc_discrete_mass_flux(
-        Wi::SVector{5, Float64},
-        S_nd::SVector{3, Float64},
-        ::SVector{3, Float64},
-        bc::SupersonicInletBC,
-        flux::AbstractFlux,
-        gas::GasProperties,
-        ::Float64
-)::Float64
-    Wb = _freestream_primitive_state(
-        bc.mach, bc.pressure, bc.temperature, bc.direction, gas, Float64
-    )
-    return compute_flux(flux, Wi, Wb, S_nd, gas)[1]
-end
-
-function _bc_discrete_mass_flux(
-        Wi::SVector{5, Float64},
-        S_nd::SVector{3, Float64},
-        n::SVector{3, Float64},
-        bc::OutletBC,
-        flux::AbstractFlux,
-        gas::GasProperties,
-        p_mean::Float64
-)::Float64
-    p_base = Float64(bc.static_pressure)
-    p_t = _outlet_target_pressure(
-        Wi[5], p_mean, p_base, bc.pressure_mode == "average", Float64(bc.profile_blend)
-    )
-    Wb = _outlet_boundary_state(Wi, n, p_t, p_base, Float64(bc.backflow_temperature), gas)
-    return compute_flux(flux, Wi, Wb, S_nd, gas)[1]
-end
-
-function _bc_discrete_mass_flux(
-        Wi::SVector{5, Float64},
-        S_nd::SVector{3, Float64},
-        n::SVector{3, Float64},
-        bc::FarfieldBC,
-        flux::AbstractFlux,
-        gas::GasProperties,
-        ::Float64
-)::Float64
-    W_inf = _freestream_primitive_state(
-        bc.mach, bc.pressure, bc.temperature, bc.direction, gas, Float64
-    )
-    Wb = _farfield_boundary_state(Wi, W_inf, n, gas)
-    return compute_flux(flux, Wi, Wb, S_nd, gas)[1]
-end
-
-function _bc_discrete_mass_flux(
-        ::SVector{5, Float64},
-        ::SVector{3, Float64},
-        ::SVector{3, Float64},
-        ::SlipWallBC,
-        ::AbstractFlux,
-        ::GasProperties,
-        ::Float64
-)::Float64
-    return 0.0
-end
-
 """
     compute_boundary_integrals(
         U::AbstractMatrix{T},
@@ -195,11 +122,15 @@ function run_simulation(
             out.write_vtk,
             isempty(out.log_file) ? "" : joinpath(dir, basename(out.log_file)),
             isempty(out.history_file) ? "" : joinpath(dir, basename(out.history_file)),
+            isempty(out.monitor_file) ? "" : joinpath(dir, basename(out.monitor_file)),
             out.print_interval,
+            out.monitor_interval,
             out.header_interval,
             out.terminal_plot
         )
-        SimulationConfig(cfg.metadata, cfg.mesh, cfg.physics, cfg.solver, new_out)
+        SimulationConfig(
+            cfg.metadata, cfg.mesh, cfg.physics, cfg.solver, new_out, cfg.monitors
+        )
     end
 
     is_root = comm == MPI.COMM_NULL || MPI.Comm_rank(comm) == 0
@@ -234,13 +165,17 @@ function run_simulation(
     ws = ResidualWorkspace(dmesh)
     U = Matrix{Float64}(undef, 5, dmesh.n_local)
     initialize_flow!(U, eff_cfg, disc)
+    monitor_mgr = isempty(eff_cfg.monitors) ? nothing :
+                  MonitorManager(dmesh, disc, eff_cfg, comm)
     log_info!(
         logger,
         @sprintf("Spatial discretization & flow initialization ready (%.2fs).",
             time() - t1)
     )
 
-    result = solve_steady!(U, disc, ws, eff_cfg, comm; logger = logger)
+    result = solve_steady!(
+        U, disc, ws, eff_cfg, comm; logger = logger, monitor_manager = monitor_mgr
+    )
 
     vtk_files = String[]
     if eff_cfg.output.write_vtk
@@ -250,7 +185,14 @@ function run_simulation(
         vtk_files = export_solution_vtk(vtk_prefix, dmesh, disc, U, comm)
         log_info!(logger, @sprintf("VTK export completed in %.2fs.", time() - t2))
     end
-    return (dmesh = dmesh, disc = disc, U = U, result = result, vtk_files = vtk_files)
+    return (
+        dmesh = dmesh,
+        disc = disc,
+        U = U,
+        result = result,
+        monitors = monitor_mgr,
+        vtk_files = vtk_files
+    )
 end
 
 function run_simulation(

@@ -22,8 +22,9 @@ function load_config(path::AbstractString)::SimulationConfig
         base_dir = base_dir,
         case_name = metadata.name
     )
+    monitors = parse_monitors(get(raw, "monitors", nothing))
 
-    cfg = SimulationConfig(metadata, mesh, physics, solver, output)
+    cfg = SimulationConfig(metadata, mesh, physics, solver, output, monitors)
     validate_config(cfg)
     return cfg
 end
@@ -245,12 +246,130 @@ function validate_config(cfg::SimulationConfig)
     fs.cfl_after_switch > 0.0 ||
         throw(ConfigError("`first_order_startup.cfl_after_switch` must be > 0."))
 
+    adj = sol.adjoint
+    adj.restart >= 1 || throw(ConfigError("`solver.adjoint.restart` must be >= 1."))
+    adj.max_iterations >= 1 ||
+        throw(ConfigError("`solver.adjoint.max_iterations` must be >= 1."))
+    adj.tolerance > 0.0 || throw(ConfigError("`solver.adjoint.tolerance` must be > 0."))
+    adj.ptc_cfl > 0.0 || throw(ConfigError("`solver.adjoint.ptc_cfl` must be > 0."))
+
     sol.nonlinear_solver.max_iterations >= 1 ||
         throw(ConfigError("Nonlinear solver max_iterations must be >= 1."))
     cfg.output.print_interval >= 1 ||
         throw(ConfigError("`output.print_interval` must be >= 1."))
+    cfg.output.monitor_interval >= 1 ||
+        throw(ConfigError("`output.monitor_interval` must be >= 1."))
     cfg.output.header_interval >= 0 ||
         throw(ConfigError("`output.header_interval` must be >= 0."))
 
+    _validate_monitors(cfg.monitors)
+
+    return nothing
+end
+
+function _has_nonsmooth_dependency(
+        name::String,
+        by_name::Dict{String, AbstractMonitorConfig},
+        cache::Dict{String, Bool},
+        visiting::Set{String}
+)::Bool
+    haskey(cache, name) && return cache[name]
+    if name in visiting
+        throw(ConfigError("Circular dependency detected among composite monitors involving \"$name\"."))
+    end
+    m = by_name[name]
+    res = if m isa CompositeMonitorConfig
+        push!(visiting, name)
+        any_ns = false
+        for op in m.operands
+            haskey(by_name, op) ||
+                throw(ConfigError("Composite monitor \"$name\" references unknown monitor \"$op\"."))
+            if _has_nonsmooth_dependency(op, by_name, cache, visiting)
+                any_ns = true
+            end
+        end
+        delete!(visiting, name)
+        any_ns
+    else
+        m.monitor_type in _NONSMOOTH_MONITOR_TYPES
+    end
+    cache[name] = res
+    return res
+end
+
+function _validate_monitors(monitors::Vector{AbstractMonitorConfig})
+    by_name = Dict{String, AbstractMonitorConfig}()
+    for m in monitors
+        isempty(strip(m.name)) && throw(ConfigError("Monitor name must be non-empty."))
+        if haskey(by_name, m.name)
+            throw(ConfigError("Duplicate monitor name \"$(m.name)\"."))
+        end
+        by_name[m.name] = m
+
+        if m isa SurfaceMonitorConfig
+            isempty(m.patch_names) &&
+                throw(ConfigError("Surface monitor \"$(m.name)\" requires non-empty `patch_name`."))
+            if !(m.monitor_type in ("mass_flow", "force")) && m.field === nothing
+                throw(ConfigError("Monitor \"$(m.name)\" of type \"$(m.monitor_type)\" requires `field`."))
+            end
+            if m.monitor_type == "force" && norm(m.direction) <= 0.0
+                throw(ConfigError("Force monitor \"$(m.name)\" requires a non-zero `direction` vector."))
+            end
+            m.ks_rho > 0.0 ||
+                throw(ConfigError("Monitor \"$(m.name)\" `ks_rho` must be > 0."))
+            if m.adjoint && (m.monitor_type in _NONSMOOTH_MONITOR_TYPES)
+                throw(
+                    ConfigError(
+                    "Monitor \"$(m.name)\" uses non-smooth reduction \"$(m.monitor_type)\" which does not support `adjoint: true` (use `surface_ks_min` or `surface_ks_max` instead).",
+                ),
+                )
+            end
+        elseif m isa VolumeMonitorConfig
+            m.ks_rho > 0.0 ||
+                throw(ConfigError("Monitor \"$(m.name)\" `ks_rho` must be > 0."))
+            if m.adjoint && (m.monitor_type in _NONSMOOTH_MONITOR_TYPES)
+                throw(
+                    ConfigError(
+                    "Monitor \"$(m.name)\" uses non-smooth reduction \"$(m.monitor_type)\" which does not support `adjoint: true` (use `volume_ks_min` or `volume_ks_max` instead).",
+                ),
+                )
+            end
+        elseif m isa CompositeMonitorConfig
+            if m.monitor_type == "linear_combination"
+                isempty(m.operands) &&
+                    throw(ConfigError("Composite monitor \"$(m.name)\" requires at least 1 operand."))
+                length(m.weights) == length(m.operands) ||
+                    throw(ConfigError("Composite monitor \"$(m.name)\" `weights` length must match `operands`."))
+            elseif m.monitor_type == "ratio"
+                length(m.operands) == 2 ||
+                    throw(ConfigError("Ratio monitor \"$(m.name)\" requires exactly 2 operands (numerator, denominator)."))
+            elseif m.monitor_type == "product"
+                length(m.operands) >= 2 ||
+                    throw(ConfigError("Product monitor \"$(m.name)\" requires at least 2 operands."))
+            elseif m.monitor_type == "power"
+                length(m.operands) == 1 ||
+                    throw(ConfigError("Power monitor \"$(m.name)\" requires exactly 1 operand."))
+                isfinite(m.exponent) ||
+                    throw(ConfigError("Power monitor \"$(m.name)\" `exponent` must be finite."))
+            elseif m.monitor_type == "abs"
+                length(m.operands) == 1 ||
+                    throw(ConfigError("Abs monitor \"$(m.name)\" requires exactly 1 operand."))
+            end
+        end
+    end
+
+    # Verify acyclic DAG and reject adjoint=true if any transitive dependency is non-smooth.
+    ns_cache = Dict{String, Bool}()
+    visiting = Set{String}()
+    for m in monitors
+        is_ns = _has_nonsmooth_dependency(m.name, by_name, ns_cache, visiting)
+        if m isa CompositeMonitorConfig && m.adjoint && is_ns
+            throw(
+                ConfigError(
+                "Composite monitor \"$(m.name)\" enables `adjoint: true` while depending on a non-smooth min/max monitor (replace min/max dependencies with KS variants).",
+            ),
+            )
+        end
+    end
     return nothing
 end

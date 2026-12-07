@@ -10,6 +10,21 @@ function Euler3DImplicit.from_config(::Type{DummyTestLimiter}, dict::AbstractDic
     DummyTestLimiter(Euler3DImplicit.parse_float(get(dict, "alpha", 0.25), "alpha"))
 end
 
+struct TestCustomKineticField <: AbstractFieldQuantity end
+Euler3DImplicit.config_name(::Type{TestCustomKineticField}) = "test_custom_kinetic"
+function Euler3DImplicit.from_config(::Type{TestCustomKineticField}, ::AbstractDict)
+    TestCustomKineticField()
+end
+@inline function Euler3DImplicit.evaluate_field(
+        ::TestCustomKineticField, W::SVector{5, T}, ::SVector{3, T}, ::GasProperties
+) where {T}
+    return T(0.5) * (W[2]^2 + W[3]^2 + W[4]^2)
+end
+function Euler3DImplicit.field_reference_scale(::TestCustomKineticField, ref::ReferenceScales)
+    ref.u_ref^2
+end
+Euler3DImplicit.field_unit(::TestCustomKineticField) = "J/kg"
+
 @testset "Extensible Config System" begin
     @testset "Subtype Auto-Discovery" begin
         limiter_names = available_names(AbstractLimiter)
@@ -182,5 +197,146 @@ end
         @test_throws ConfigError Euler3DImplicit.unit_to_meters("parsec")
         @test Euler3DImplicit.parse_float("80e3", "p") ≈ 80000.0
         @test_throws ConfigError Euler3DImplicit.parse_float("not_a_number", "p")
+    end
+
+    @testset "Monitors & Adjoint Solver Configuration" begin
+        adj_def = AdjointSolverConfig()
+        @test adj_def.restart == 100
+        @test adj_def.max_iterations == 500
+        @test adj_def.tolerance ≈ 1.0e-10
+        @test adj_def.export_vtk
+        @test !hasproperty(adj_def, :enabled)
+
+        adj_cfg = AdjointSolverConfig(Dict(
+            "restart" => 60,
+            "max_iterations" => 250,
+            "tolerance" => 1e-8,
+            "export_vtk" => false,
+            "vtk_prefix" => "adj_custom",
+            "sensitivity_file" => "sens",
+            "ptc_cfl" => 1e4
+        ))
+        @test adj_cfg.restart == 60 && adj_cfg.max_iterations == 250
+        @test adj_cfg.tolerance ≈ 1.0e-8 && !adj_cfg.export_vtk
+        @test adj_cfg.vtk_prefix == "adj_custom" && adj_cfg.sensitivity_file == "sens"
+        @test adj_cfg.ptc_cfl ≈ 1.0e4
+
+        mons = parse_monitors([
+            Dict(
+                "name" => "p0_out",
+                "type" => "mass_flow_average",
+                "field" => "total_pressure",
+                "patch_name" => ["FlowDomain.Outlet"],
+                "adjoint" => true
+            ),
+            Dict(
+                "name" => "p0_in",
+                "type" => "mass_flow_average",
+                "field" => "total_pressure",
+                "patch_name" => ["FlowDomain.Inlet"]
+            ),
+            Dict(
+                "name" => "drag",
+                "type" => "force",
+                "patch_name" => ["FlowDomain.Wall_bump"],
+                "direction" => [0.0, 0.0, 2.0],
+                "adjoint" => true
+            ),
+            Dict(
+                "name" => "max_mach",
+                "type" => "volume_ks_max",
+                "field" => "mach",
+                "ks_rho" => 80.0,
+                "adjoint" => true
+            ),
+            Dict(
+                "name" => "pr",
+                "type" => "ratio",
+                "numerator" => "p0_out",
+                "denominator" => "p0_in",
+                "adjoint" => true
+            ),
+            Dict(
+                "name" => "inlet_mdot_raw",
+                "type" => "mass_flow",
+                "patch_name" => ["FlowDomain.Inlet"],
+                "output" => false
+            ),
+            Dict(
+                "name" => "inlet_mdot",
+                "type" => "abs",
+                "operand" => "inlet_mdot_raw"
+            )
+        ])
+        @test length(mons) == 7
+        @test mons[1] isa SurfaceMonitorConfig && mons[1].field isa TotalPressureField &&
+              mons[1].output
+        @test mons[3] isa SurfaceMonitorConfig && mons[3].direction ≈ [0.0, 0.0, 1.0]
+        @test mons[4] isa VolumeMonitorConfig && mons[4].ks_rho ≈ 80.0
+        @test mons[5] isa CompositeMonitorConfig && mons[5].operands == ["p0_out", "p0_in"]
+        @test !mons[6].output
+        @test mons[7] isa CompositeMonitorConfig && mons[7].monitor_type == "abs" &&
+              mons[7].operands == ["inlet_mdot_raw"] && mons[7].output
+
+        base_cfg = load_config(joinpath(
+            @__DIR__, "..", "..", "examples", "bump_channel_flow", "bump_channel_flow_config.yml"
+        ))
+        @test !has_adjoint_monitors(base_cfg)
+        cfg_with_mon = SimulationConfig(
+            base_cfg.metadata, base_cfg.mesh, base_cfg.physics, base_cfg.solver,
+            base_cfg.output, mons
+        )
+        validate_config(cfg_with_mon)
+        @test has_adjoint_monitors(cfg_with_mon)
+
+        # Non-smooth min/max cannot enable adjoint=true (direct or transitive)
+        ns_mon = parse_monitors([
+            Dict("name" => "m_max", "type" => "volume_max", "field" => "mach", "adjoint" =>
+            true)
+        ])
+        @test_throws ConfigError validate_config(SimulationConfig(
+            base_cfg.metadata, base_cfg.mesh, base_cfg.physics, base_cfg.solver,
+            base_cfg.output, ns_mon
+        ))
+
+        trans_ns = parse_monitors([
+            Dict("name" => "m_min", "type" => "surface_min", "field" => "pressure", "patch_name" =>
+                ["Inlet"]),
+            Dict("name" => "scaled", "type" => "power", "operand" => "m_min",
+                "exponent" => 2.0, "adjoint" => true)
+        ])
+        @test_throws ConfigError validate_config(SimulationConfig(
+            base_cfg.metadata, base_cfg.mesh, base_cfg.physics, base_cfg.solver,
+            base_cfg.output, trans_ns
+        ))
+
+        # Cycle detection & unknown field / monitor errors
+        cyc = parse_monitors([
+            Dict("name" => "a", "type" => "ratio", "operands" => ["b", "b"]),
+            Dict("name" => "b", "type" => "power", "operand" => "a", "exponent" => 1.0)
+        ])
+        @test_throws ConfigError validate_config(SimulationConfig(
+            base_cfg.metadata, base_cfg.mesh, base_cfg.physics, base_cfg.solver,
+            base_cfg.output, cyc
+        ))
+        @test_throws ConfigError parse_monitors([
+            Dict("name" => "bad_f", "type" => "volume_average", "field" => "nonexistent_field")
+        ])
+        custom_mon = parse_monitors([
+            Dict("name" => "ke_test", "type" => "volume_average",
+            "field" => "test_custom_kinetic")
+        ])
+        @test custom_mon[1].field isa TestCustomKineticField
+
+        # Invalid abs with != 1 operand
+        abs_bad = parse_monitors([
+            Dict("name" => "x1", "type" => "volume_average", "field" => "mach", "output" =>
+                false),
+            Dict("name" => "bad_abs", "type" => "abs", "operands" => ["x1", "x1"])
+        ])
+        @test_throws ConfigError validate_config(SimulationConfig(
+            base_cfg.metadata, base_cfg.mesh, base_cfg.physics, base_cfg.solver,
+            base_cfg.output, abs_bad
+        ))
     end
 end

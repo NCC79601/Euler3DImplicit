@@ -109,6 +109,7 @@ function solve_steady!(
         cfg::SimulationConfig,
         comm::MPI.Comm = MPI.COMM_NULL;
         logger::Union{Nothing, ResidualLogger} = nothing,
+        monitor_manager::Union{Nothing, MonitorManager} = nothing,
         max_cfl_retries::Int = 8,
         divergence_ratio::Float64 = 1.0e3
 )::NonlinearSolveResult where {T <: AbstractFloat}
@@ -229,6 +230,8 @@ function solve_steady!(
     )
     push!(history, e0)
     logger !== nothing && log_step!(logger, e0; force_print = true)
+    monitor_manager !== nothing &&
+        record_monitors!(monitor_manager, 0, U, disc, comm; force = true)
 
     for iter in 1:(nonlin.max_iterations)
         converged && break
@@ -444,7 +447,13 @@ function solve_steady!(
                 end
             end
         end
+
+        monitor_manager !== nothing &&
+            record_monitors!(monitor_manager, iter, U, disc, comm; force = converged)
     end
+
+    monitor_manager !== nothing &&
+        record_monitors!(monitor_manager, n_iters, U, disc, comm; force = true)
 
     if converged
         status = :converged

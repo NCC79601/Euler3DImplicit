@@ -13,5 +13,6 @@ using Euler3DImplicit
     include("discretization/test_discretization.jl")
     include("linear_solver/test_linear_solver.jl")
     include("nonlinear_solver/test_nonlinear_solver.jl")
+    include("monitors/test_monitors.jl")
     include("mpi/test_mpi.jl")
 end
