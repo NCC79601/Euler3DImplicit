@@ -199,15 +199,14 @@ end
 function _accumulate_edges_1st!(
         R::AbstractMatrix{T},
         W::AbstractMatrix{T},
-        disc::SpatialDiscretization{T}
+        topo::DualTopology,
+        edge_normals::AbstractMatrix{T},
+        n_owned::Int,
+        n_active_edges::Int,
+        flux::AbstractFlux,
+        gas::GasProperties
 ) where {T}
-    topo = disc.topo
-    edge_normals = disc.geom.edge_normals
-    n_owned = disc.n_owned
-    flux = disc.flux
-    gas = disc.gas
-
-    @inbounds for e in 1:(disc.n_active_edges)
+    @inbounds for e in 1:n_active_edges
         i = topo.edge_i[e]
         j = topo.edge_j[e]
         S = SVector{3, T}(edge_normals[1, e], edge_normals[2, e], edge_normals[3, e])
@@ -218,22 +217,32 @@ function _accumulate_edges_1st!(
     return nothing
 end
 
+function _accumulate_edges_1st!(
+        R::AbstractMatrix{T},
+        W::AbstractMatrix{T},
+        disc::SpatialDiscretization{T}
+) where {T}
+    return _accumulate_edges_1st!(
+        R, W, disc.topo, disc.geom.edge_normals,
+        disc.n_owned, disc.n_active_edges, disc.flux, disc.gas
+    )
+end
+
 function _accumulate_edges_2nd!(
         R::AbstractMatrix{T},
         W::AbstractMatrix{T},
         ∇W::Array{T, 3},
         Ψ::AbstractMatrix{T},
-        disc::SpatialDiscretization{T}
+        topo::DualTopology,
+        coords::AbstractMatrix{T},
+        edge_normals::AbstractMatrix{T},
+        n_owned::Int,
+        n_active_edges::Int,
+        flux::AbstractFlux,
+        gas::GasProperties
 ) where {T}
-    topo = disc.topo
-    coords = disc.geom.coords
-    edge_normals = disc.geom.edge_normals
-    n_owned = disc.n_owned
-    flux = disc.flux
-    gas = disc.gas
     half = T(0.5)
-
-    @inbounds for e in 1:(disc.n_active_edges)
+    @inbounds for e in 1:n_active_edges
         i = topo.edge_i[e]
         j = topo.edge_j[e]
         dx = half * (coords[1, j] - coords[1, i])
@@ -249,6 +258,19 @@ function _accumulate_edges_2nd!(
         j <= n_owned && _sub_flux!(R, j, f)
     end
     return nothing
+end
+
+function _accumulate_edges_2nd!(
+        R::AbstractMatrix{T},
+        W::AbstractMatrix{T},
+        ∇W::Array{T, 3},
+        Ψ::AbstractMatrix{T},
+        disc::SpatialDiscretization{T}
+) where {T}
+    return _accumulate_edges_2nd!(
+        R, W, ∇W, Ψ, disc.topo, disc.geom.coords, disc.geom.edge_normals,
+        disc.n_owned, disc.n_active_edges, disc.flux, disc.gas
+    )
 end
 
 """

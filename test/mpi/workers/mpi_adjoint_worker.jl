@@ -1,0 +1,201 @@
+using Test
+using Euler3DImplicit
+using Euler3DImplicit: MPI, MPIVector, JFNKLinearOperator, compute_jvp!, dot, norm
+
+function _make_mpi_adjoint_cfg(out_dir::AbstractString)
+    base_cfg = load_config(
+        joinpath(
+        @__DIR__,
+        "..",
+        "..",
+        "..",
+        "examples",
+        "bump_channel_flow",
+        "bump_channel_flow_config.yml"
+    )
+    )
+    bcs = AbstractBoundaryCondition[bc isa OutletBC ?
+                                    OutletBC(
+                                        bc.name,
+                                        bc.patch_names,
+                                        70.0e3,
+                                        bc.backflow_temperature,
+                                        "average",
+                                        bc.profile_blend
+                                    ) : bc
+                                    for bc in base_cfg.physics.boundary_conditions]
+    phys = PhysicsConfig(
+        base_cfg.physics.equation,
+        base_cfg.physics.fluid,
+        base_cfg.physics.reference_state,
+        base_cfg.physics.accuracy_order,
+        base_cfg.physics.gradient,
+        base_cfg.physics.flux,
+        base_cfg.physics.limiter,
+        bcs,
+        base_cfg.physics.initial_conditions
+    )
+    adj_cfg = AdjointSolverConfig(100, 500, 1.0e-10, true, "", "adjoint_sensitivities", Inf)
+    solver_new = SolverConfig(
+        base_cfg.solver.parallel,
+        base_cfg.solver.linear_solver,
+        base_cfg.solver.nonlinear_solver,
+        adj_cfg
+    )
+    out_new = OutputConfig(
+        String(out_dir),
+        "bump_mpi_adj",
+        false,
+        base_cfg.output.log_file,
+        base_cfg.output.history_file,
+        base_cfg.output.monitor_file,
+        base_cfg.output.print_interval,
+        base_cfg.output.monitor_interval,
+        base_cfg.output.header_interval,
+        false
+    )
+    mons = parse_monitors([
+        Dict(
+            "name" => "inlet_p0",
+            "type" => "mass_flow_average",
+            "field" => "total_pressure",
+            "patch_name" => ["FlowDomain.Inlet"],
+            "output" => false
+        ),
+        Dict(
+            "name" => "outlet_p0",
+            "type" => "mass_flow_average",
+            "field" => "total_pressure",
+            "patch_name" => ["FlowDomain.Outlet"],
+            "output" => false
+        ),
+        Dict(
+            "name" => "total_pressure_ratio",
+            "type" => "ratio",
+            "numerator" => "outlet_p0",
+            "denominator" => "inlet_p0",
+            "adjoint" => true
+        ),
+        Dict(
+            "name" => "bump_drag",
+            "type" => "force",
+            "patch_name" => ["FlowDomain.Wall_bump"],
+            "direction" => [0.0, 0.0, 1.0],
+            "adjoint" => true
+        ),
+        Dict(
+            "name" => "max_mach_ks",
+            "type" => "volume_ks_max",
+            "field" => "mach",
+            "ks_rho" => 50.0,
+            "adjoint" => true
+        )
+    ])
+    return SimulationConfig(
+        base_cfg.metadata,
+        base_cfg.mesh,
+        phys,
+        solver_new,
+        out_new,
+        mons
+    )
+end
+
+function run_adjoint_worker()
+    MPI.Init()
+    try
+        comm = MPI.COMM_WORLD
+        rank = MPI.Comm_rank(comm)
+        n_ranks = MPI.Comm_size(comm)
+
+        tmp_dir = rank == 0 ? mktempdir() : ""
+        tmp_dir = MPI.bcast(tmp_dir, 0, comm)
+        cfg = _make_mpi_adjoint_cfg(tmp_dir)
+
+        sim = run_simulation(cfg, comm; print_stdout = false)
+        @assert sim.result.converged "MPI primal failed to converge on rank $rank"
+        @assert length(sim.adjoint) == 3
+
+        # 1. Parallel VJP vs JVP dot-product identity across 4 ranks
+        disc = sim.disc
+        dmesh = sim.dmesh
+        ws = ResidualWorkspace(dmesh)
+        n_owned = disc.n_owned
+        n_vec = 5 * n_owned
+        Δτ = ones(Float64, n_owned)
+        gdofs = dmesh.local_to_global_dof
+        v = [sin(0.31 * gdofs[div(k - 1, 5) + 1] + 0.17 * mod1(k, 5)) for k in 1:n_vec]
+        z = [cos(0.43 * gdofs[div(k - 1, 5) + 1] - 0.13 * mod1(k, 5)) for k in 1:n_vec]
+
+        op_jvp = JFNKLinearOperator(
+            sim.U, Δτ, disc, ws;
+            prec = nothing, comm = comm,
+            order = 2, include_time_term = false,
+            exchange_halo = true, freeze_limiter = false
+        )
+        op_vjp = AdjointLinearOperator(
+            sim.U, Δτ, disc, ws;
+            prec = nothing, comm = comm,
+            order = 2, include_time_term = false,
+            exchange_halo = true, freeze_limiter = false
+        )
+        Jv = similar(v)
+        JTz = similar(z)
+        compute_jvp!(Jv, op_jvp, v; apply_prec = false)
+        compute_vjp!(JTz, op_vjp, z; apply_prec = false)
+        lhs = dot(MPIVector(z, comm), MPIVector(Jv, comm))
+        rhs = dot(MPIVector(v, comm), MPIVector(JTz, comm))
+        dp_err = abs(lhs - rhs) / max(abs(lhs), abs(rhs), 1.0e-30)
+        @assert dp_err < 1.0e-13 "MPI VJP vs JVP dot-product error too large: $dp_err"
+
+        # 2. Gather global adjoint fields and compare against serial on rank 0
+        g_psi_list = [gather_owned_field(r.ψ, dmesh, comm) for r in sim.adjoint]
+        g_dX_list = [gather_owned_field(r.dJ_dX, dmesh, comm) for r in sim.adjoint]
+        MPI.Barrier(comm)
+
+        if rank == 0
+            @assert isfile(joinpath(tmp_dir, "adjoint_bump_mpi_adj.pvtu"))
+            for p in 1:n_ranks
+                part_vtu = joinpath(
+                    tmp_dir, "adjoint_bump_mpi_adj", "adjoint_bump_mpi_adj_$(p).vtu"
+                )
+                @assert isfile(part_vtu) && filesize(part_vtu) > 0
+            end
+            @assert isfile(joinpath(tmp_dir, "adjoint_sensitivities.yml"))
+            @assert isfile(joinpath(tmp_dir, "adjoint_sensitivities.csv"))
+            @assert isfile(joinpath(tmp_dir, "adjoint_history.csv"))
+
+            cfg_ser = _make_mpi_adjoint_cfg(joinpath(tmp_dir, "serial_ref"))
+            sim_ser = run_simulation(cfg_ser, MPI.COMM_NULL; print_stdout = false)
+            @assert sim_ser.result.converged
+            @assert length(sim_ser.adjoint) == length(sim.adjoint)
+
+            for (idx, (r_mpi, r_ser)) in enumerate(zip(sim.adjoint, sim_ser.adjoint))
+                @assert r_mpi.converged && r_ser.converged
+                @assert r_mpi.rel_residual <= 1.0e-10
+                val_err = abs(r_mpi.value - r_ser.value) / max(abs(r_ser.value), 1.0)
+                @assert val_err < 1.0e-10 "Objective $(r_mpi.name) J mismatch: $val_err"
+
+                g_psi_ser = gather_owned_field(r_ser.ψ, sim_ser.dmesh, MPI.COMM_NULL)
+                g_dX_ser = gather_owned_field(r_ser.dJ_dX, sim_ser.dmesh, MPI.COMM_NULL)
+                psi_err = norm(g_psi_list[idx] .- g_psi_ser) /
+                          max(norm(g_psi_ser), 1.0e-30)
+                dX_err = norm(g_dX_list[idx] .- g_dX_ser) /
+                         max(norm(g_dX_ser), 1.0e-30)
+                @assert psi_err < 1.0e-8 "Objective $(r_mpi.name) psi MPI vs serial mismatch: $psi_err"
+                @assert dX_err < 1.0e-8 "Objective $(r_mpi.name) dJ_dX MPI vs serial mismatch: $dX_err"
+
+                for ((k_m, v_m, _), (k_s, v_s, _)) in zip(r_mpi.bc_sensitivities, r_ser.bc_sensitivities)
+                    @assert k_m == k_s
+                    @assert isapprox(v_m, v_s; rtol = 1.0e-7, atol = 1.0e-11) "Objective $(r_mpi.name) BC[$k_m] MPI vs serial mismatch: mpi=$v_m, ser=$v_s"
+                end
+            end
+
+            rm(tmp_dir; recursive = true, force = true)
+        end
+    finally
+        MPI.Finalize()
+    end
+end
+
+run_adjoint_worker()

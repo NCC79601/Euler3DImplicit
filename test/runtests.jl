@@ -14,5 +14,6 @@ using Euler3DImplicit
     include("linear_solver/test_linear_solver.jl")
     include("nonlinear_solver/test_nonlinear_solver.jl")
     include("monitors/test_monitors.jl")
+    include("adjoint/test_adjoint.jl")
     include("mpi/test_mpi.jl")
 end

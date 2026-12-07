@@ -123,3 +123,42 @@ function block_matvec!(
     end
     return y
 end
+
+"""
+    transpose_block_csr!(AT::BlockCSRMatrix{T}, A::BlockCSRMatrix{T}) -> BlockCSRMatrix{T}
+
+Fill `AT` in-place with the block transpose `Aᵀ` assuming `AT` shares the structurally
+symmetric sparsity pattern of `A`.
+"""
+function transpose_block_csr!(
+        AT::BlockCSRMatrix{T},
+        A::BlockCSRMatrix{T}
+)::BlockCSRMatrix{T} where {T}
+    AT.n_blocks == A.n_blocks || throw(
+        DimensionMismatch("Expected AT.n_blocks == A.n_blocks ($(AT.n_blocks) vs $(A.n_blocks))."),
+    )
+    @inbounds for i in 1:(A.n_blocks)
+        for p in (A.row_ptr[i]):(A.row_ptr[i + 1] - 1)
+            j = A.col_idx[p]
+            pt = _find_block_ptr(AT, j, i)
+            AT.blocks[pt] = transpose(A.blocks[p])
+        end
+    end
+    return AT
+end
+
+"""
+    transpose_block_csr(A::BlockCSRMatrix{T}) -> BlockCSRMatrix{T}
+
+Allocate and return the block transpose `Aᵀ` of structurally symmetric `BlockCSRMatrix` `A`.
+"""
+function transpose_block_csr(A::BlockCSRMatrix{T})::BlockCSRMatrix{T} where {T}
+    AT = BlockCSRMatrix{T}(
+        A.n_blocks,
+        copy(A.row_ptr),
+        copy(A.col_idx),
+        copy(A.diag_ptr),
+        Vector{SMatrix{5, 5, T, 25}}(undef, length(A.blocks))
+    )
+    return transpose_block_csr!(AT, A)
+end

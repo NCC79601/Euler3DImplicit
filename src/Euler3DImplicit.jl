@@ -6,7 +6,8 @@ and Enzyme.jl automatic differentiation readiness.
 """
 module Euler3DImplicit
 
-using Enzyme: Enzyme, EnzymeRules, Const, Duplicated, BatchDuplicated, Forward
+using Enzyme: Enzyme, EnzymeRules, Active, BatchDuplicated, Const, Duplicated,
+              DuplicatedNoNeed, Forward, Reverse
 using HDF5: HDF5, attrs, h5open, read_attribute
 using InteractiveUtils: subtypes
 using Krylov: Krylov
@@ -83,6 +84,13 @@ include("monitors/manager.jl")
 include("utils/logger.jl")
 include("utils/braille_plot.jl")
 include("nonlinear_solver/newton_ptc.jl")
+include("adjoint/geometry_diff_topo.jl")
+include("adjoint/geometry_diff.jl")
+include("adjoint/bc_params.jl")
+include("adjoint/vjp_operator.jl")
+include("adjoint/total_derivative.jl")
+include("adjoint/solve.jl")
+include("adjoint/export.jl")
 include("nonlinear_solver/driver.jl")
 
 # Abstract extension interfaces
@@ -274,6 +282,8 @@ export GasProperties,
        build_block_csr_pattern,
        zero_blocks!,
        block_matvec!,
+       transpose_block_csr!,
+       transpose_block_csr,
        assemble_jacobian_1st!,
        factorize!,
        compute_jvp!,
@@ -294,6 +304,19 @@ export GasProperties,
        query_memory_mib,
        render_braille_residual_plot,
        solve_steady!,
+       GeometryDiffTopology,
+       BCParamMeta,
+       BCParamPack,
+       AdjointLinearOperator,
+       AdjointObjectiveResult,
+       build_geometry_diff_topology,
+       recompute_geometry_and_wlsq!,
+       extract_bc_params,
+       compute_vjp!,
+       solve_adjoints!,
+       verify_adjoint_forward_ad,
+       export_adjoint_vtk,
+       export_adjoint_sensitivities,
        compute_boundary_integrals,
        run_simulation,
        export_solution_vtk

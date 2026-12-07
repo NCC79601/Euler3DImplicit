@@ -68,16 +68,49 @@ function _parse_csv_columns(csv_path::AbstractString)
     return cols, headers
 end
 
+function _parse_adjoint_history(csv_path::AbstractString)
+    objectives = String[]
+    series = Dict{String, Dict{String, Vector{Float64}}}()
+    isfile(csv_path) || return objectives, series
+    lines = readlines(csv_path)
+    length(lines) >= 2 || return objectives, series
+    headers = String[strip(h) for h in split(lines[1], ',')]
+    idx_map = Dict{String, Int}(h => k for (k, h) in enumerate(headers))
+    haskey(idx_map, "objective") || return objectives, series
+
+    obj_col = idx_map["objective"]
+    num_cols = ("iter", "abs_residual", "rel_residual", "ptc_step", "cfl", "wall_time_s")
+    for row in @view lines[2:end]
+        isempty(strip(row)) && continue
+        vals = split(row, ',')
+        length(vals) == length(headers) || continue
+        obj = String(strip(vals[obj_col]))
+        isempty(obj) && continue
+        if !haskey(series, obj)
+            push!(objectives, obj)
+            series[obj] = Dict{String, Vector{Float64}}(c => Float64[] for c in num_cols)
+        end
+        sdict = series[obj]
+        for c in num_cols
+            k = get(idx_map, c, 0)
+            push!(sdict[c], k > 0 ? _safe_float(vals[k]) : NaN)
+        end
+    end
+    return objectives, series
+end
+
 """
     load_run_data(run_dir::AbstractString) -> NamedTuple
 
-Load `residuals.csv`, optional `monitors.csv`, and optional `run_meta.json` from `run_dir`,
-normalizing legacy runs dynamically if per-equation normalized columns are absent.
+Load `residuals.csv`, optional `monitors.csv`, optional `adjoint_history.csv`, and optional
+`run_meta.json` from `run_dir`, normalizing legacy runs dynamically if per-equation normalized
+columns are absent.
 """
 function load_run_data(run_dir::AbstractString)
     cols, _ = _parse_csv_columns(joinpath(run_dir, "residuals.csv"))
     mon_cols, mon_headers = _parse_csv_columns(joinpath(run_dir, "monitors.csv"))
     mon_names = String[h for h in mon_headers if h != "iter"]
+    adj_objs, adj_series = _parse_adjoint_history(joinpath(run_dir, "adjoint_history.csv"))
 
     # Backfill normalized equation columns cleanly for legacy Sprint 5 baseline CSVs.
     if haskey(cols, "norm_rho") && !haskey(cols, "rel_rho") && !isempty(cols["norm_rho"])
@@ -98,7 +131,13 @@ function load_run_data(run_dir::AbstractString)
 
     meta_path = joinpath(run_dir, "run_meta.json")
     meta = isfile(meta_path) ? JSON.parsefile(meta_path) : Dict{String, Any}()
-    return (cols = cols, mon_cols = mon_cols, mon_names = mon_names, meta = meta)
+    return (
+        cols = cols,
+        mon_cols = mon_cols,
+        mon_names = mon_names,
+        adj_hist = (objectives = adj_objs, series = adj_series),
+        meta = meta
+    )
 end
 
 function _discover_monitor_names(runs::AbstractVector)::Vector{String}
@@ -150,6 +189,7 @@ function _series_traces(
     gmres_traces = Any[]
     mem_traces = Any[]
     mon_traces = Any[]
+    adj_traces = Any[]
 
     for (r_idx, rdir) in enumerate(selected_runs)
         d = load_run_data(rdir)
@@ -242,6 +282,26 @@ function _series_traces(
                 )
             end
         end
+
+        adj_h = d.adj_hist
+        for (o_idx, obj_name) in enumerate(adj_h.objectives)
+            s = adj_h.series[obj_name]
+            a_iters = get(s, "iter", Float64[])
+            a_rel = get(s, "rel_residual", Float64[])
+            isempty(a_iters) && continue
+            push!(
+                adj_traces,
+                (
+                    x = a_iters,
+                    y = _json_safe_values(a_rel; positive_only = (y_axis == "log")),
+                    type = "scatter",
+                    mode = "lines",
+                    name = "$(rname) | $(obj_name)",
+                    line = (color = palette[mod1(o_idx, length(palette))],
+                        dash = lstyle, width = 2.0)
+                )
+            )
+        end
     end
 
     res_fig = (
@@ -302,7 +362,49 @@ function _series_traces(
             uirevision = "keep"
         )
     )
-    return res_fig, cfl_fig, gmres_fig, mem_fig, mon_fig
+    adj_fig = (
+        data = adj_traces,
+        layout = (
+            title = isempty(adj_traces) ?
+                    "Adjoint Convergence (no adjoint_history.csv data)" :
+                    "Adjoint Convergence",
+            xaxis = (title = "Adjoint GMRES Iteration",),
+            yaxis = (title = "Relative Residual", type = y_axis, exponentformat = "e",
+                autorange = true),
+            hovermode = "x unified",
+            margin = (l = 65, r = 20, t = 40, b = 40),
+            uirevision = "$(y_axis)-adjoint"
+        )
+    )
+    return res_fig, cfl_fig, gmres_fig, mem_fig, mon_fig, adj_fig
+end
+
+function _adjoint_summary_rows(selected_runs, run_labels)
+    rows = Any[]
+    for rdir in selected_runs
+        d = load_run_data(rdir)
+        adj_h = d.adj_hist
+        isempty(adj_h.objectives) && continue
+        rname = get(run_labels, rdir, rdir)
+        for obj_name in adj_h.objectives
+            s = adj_h.series[obj_name]
+            iters = s["iter"]
+            isempty(iters) && continue
+            rel_vals = s["rel_residual"]
+            wt_vals = s["wall_time_s"]
+            push!(
+                rows,
+                Dict(
+                    "run" => rname,
+                    "objective" => obj_name,
+                    "iter" => string(round(Int, iters[end])),
+                    "rel_res" => @sprintf("%.3e", rel_vals[end]),
+                    "wall_s" => @sprintf("%.2f", wt_vals[end])
+                )
+            )
+        end
+    end
+    return rows
 end
 
 function _summary_rows(selected_runs, run_labels)
@@ -438,7 +540,8 @@ function build_dashboard_app(scan_root::AbstractString)
                     dcc_graph(id = "cfl-graph", style = Dict("height" => "380px")),
                     dcc_graph(id = "gmres-graph", style = Dict("height" => "380px")),
                     dcc_graph(id = "mem-graph", style = Dict("height" => "380px")),
-                    dcc_graph(id = "monitor-graph", style = Dict("height" => "380px"))
+                    dcc_graph(id = "monitor-graph", style = Dict("height" => "380px")),
+                    dcc_graph(id = "adjoint-graph", style = Dict("height" => "380px"))
                 ]
             ),
             html_h4("Selected Runs Summary"),
@@ -450,6 +553,17 @@ function build_dashboard_app(scan_root::AbstractString)
                     "Iter", "iter"),
                     ("Rel ||R||", "rel_R"), ("CFL", "cfl"), ("Total GMRES", "total_gmres"),
                     ("Wall (s)", "wall_s"), ("Peak RSS (MiB)", "peak_rss_mib")
+                )],
+                data = Any[],
+                style_table = Dict("overflowX" => "auto")
+            ),
+            html_h4("Adjoint Convergence Summary"),
+            dash_datatable(
+                id = "adjoint-table",
+                columns = [Dict("name" => c, "id" => id)
+                           for (c, id) in (
+                    ("Run", "run"), ("Objective", "objective"), ("GMRES Iter", "iter"),
+                    ("Rel Residual", "rel_res"), ("Wall (s)", "wall_s")
                 )],
                 data = Any[],
                 style_table = Dict("overflowX" => "auto")
@@ -486,7 +600,9 @@ function build_dashboard_app(scan_root::AbstractString)
         Output("gmres-graph", "figure"),
         Output("mem-graph", "figure"),
         Output("monitor-graph", "figure"),
+        Output("adjoint-graph", "figure"),
         Output("summary-table", "data"),
+        Output("adjoint-table", "data"),
         Input("poll-timer", "n_intervals"),
         Input("run-select", "value"),
         Input("series-select", "value"),
@@ -508,10 +624,11 @@ function build_dashboard_app(scan_root::AbstractString)
         skip_iter0 = "skip" in _as_string_vec(skip_val)
         smode = scale_mode === nothing ? "norm" : string(scale_mode)
         ymode = y_axis === nothing ? "log" : string(y_axis)
-        res_f, cfl_f, gmres_f, mem_f, mon_f = _series_traces(
+        res_f, cfl_f, gmres_f, mem_f, mon_f, adj_f = _series_traces(
             active, run_labels, sel_s, smode, ymode, skip_iter0, active_mons)
         tbl = _summary_rows(active, run_labels)
-        return run_opts, mon_opts, res_f, cfl_f, gmres_f, mem_f, mon_f, tbl
+        adj_tbl = _adjoint_summary_rows(active, run_labels)
+        return run_opts, mon_opts, res_f, cfl_f, gmres_f, mem_f, mon_f, adj_f, tbl, adj_tbl
     end
 
     return app

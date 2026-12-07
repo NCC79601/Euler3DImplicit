@@ -185,12 +185,28 @@ function run_simulation(
         vtk_files = export_solution_vtk(vtk_prefix, dmesh, disc, U, comm)
         log_info!(logger, @sprintf("VTK export completed in %.2fs.", time() - t2))
     end
+
+    adj_results = AdjointObjectiveResult[]
+    if has_adjoint_monitors(eff_cfg)
+        if result.converged && monitor_mgr !== nothing
+            adj_results = solve_adjoints!(
+                U, dmesh, disc, ws, monitor_mgr, eff_cfg, comm; logger = logger
+            )
+        else
+            log_warn!(
+                logger,
+                "Skipping discrete adjoint solve because the primal steady-state solve did not converge."
+            )
+        end
+    end
+
     return (
         dmesh = dmesh,
         disc = disc,
         U = U,
         result = result,
         monitors = monitor_mgr,
+        adjoint = adj_results,
         vtk_files = vtk_files
     )
 end
