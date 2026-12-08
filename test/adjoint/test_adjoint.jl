@@ -14,7 +14,8 @@ function _make_adjoint_test_config(
         ptc_cfl::Float64 = Inf,
         steady_tol::Float64 = 1.0e-10,
         export_vtk::Bool = true,
-        include_ks::Bool = true
+        include_ks::Bool = true,
+        terminal_plot::Bool = false
 )::SimulationConfig
     base_cfg = load_config(
         joinpath(
@@ -83,7 +84,7 @@ function _make_adjoint_test_config(
         base_cfg.output.print_interval,
         base_cfg.output.monitor_interval,
         base_cfg.output.header_interval,
-        false
+        terminal_plot
     )
 
     mon_dicts = Any[
@@ -142,7 +143,9 @@ end
 
 @testset "Discrete Adjoint: Geometry, Transpose, VJP, Forward-AD & FD" begin
     mktempdir() do tmpdir
-        cfg_main = _make_adjoint_test_config(joinpath(tmpdir, "main"); steady_tol = 1.0e-12)
+        cfg_main = _make_adjoint_test_config(
+            joinpath(tmpdir, "main"); steady_tol = 1.0e-12, terminal_plot = true
+        )
         sim = solve(cfg_main, MPI.COMM_NULL; print_stdout = false)
         dmesh = sim.dmesh
         disc = sim.disc
@@ -291,11 +294,23 @@ end
             @test length(csv_lines) == 1 + 3 * 3
 
             log_path = joinpath(tmpdir, "main", "solver.log")
-            @test isfile(log_path)
+            adj_log_path = joinpath(tmpdir, "main", "adjoint_solver.log")
+            @test isfile(log_path) && isfile(adj_log_path)
             log_txt = read(log_path, String)
-            @test occursin("Adjoint [1/3]: total_pressure_ratio", log_txt)
-            @test occursin("Adjoint[total_pressure_ratio]:", log_txt)
-            @test occursin("Adjoint[bump_drag]:", log_txt)
+            adj_log_txt = read(adj_log_path, String)
+            for txt in (log_txt, adj_log_txt)
+                @test occursin("Adjoint [1/3]: total_pressure_ratio", txt)
+                @test occursin("Adjoint[total_pressure_ratio]:", txt)
+                @test occursin("Adjoint[bump_drag]:", txt)
+                @test occursin("Adjoint Convergence [total_pressure_ratio]:", txt)
+                @test occursin("Adjoint Convergence [bump_drag]:", txt)
+                @test occursin("Exported adjoint sensitivities", txt)
+            end
+            adj_lines = split(adj_log_txt, '\n')
+            hdr_pos = findfirst(l -> occursin("GMRES |", l), adj_lines)
+            @test hdr_pos !== nothing
+            @test findall(" | ", adj_lines[hdr_pos]) ==
+                  findall(" | ", adj_lines[hdr_pos + 2])
         end
 
         @testset "Central Finite-Difference Check wrt outlet.static_pressure" begin

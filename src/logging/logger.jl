@@ -28,6 +28,7 @@ mutable struct SolverLogger
     case_name::String
     print_stdout::Bool
     log_io::Union{Nothing, IOStream}
+    adjoint_log_io::Union{Nothing, IOStream}
     csv_io::Union{Nothing, IOStream}
     printed_rows::Int
     n_ranks::Int
@@ -76,6 +77,7 @@ function SolverLogger(
         cfg.metadata.name,
         print_stdout,
         log_io,
+        nothing,
         csv_io,
         0,
         1,
@@ -83,6 +85,24 @@ function SolverLogger(
         meta_extra,
         NonlinearHistoryEntry[]
     )
+end
+
+function open_adjoint_log!(logger::SolverLogger)
+    logger.is_root || return nothing
+    isempty(logger.out_cfg.directory) && return nothing
+    logger.adjoint_log_io !== nothing && return nothing
+    mkpath(logger.out_cfg.directory)
+    path = joinpath(logger.out_cfg.directory, "adjoint_solver.log")
+    logger.adjoint_log_io = open(path, "w")
+    return nothing
+end
+
+function close_adjoint_log!(logger::SolverLogger)
+    if logger.adjoint_log_io !== nothing
+        close(logger.adjoint_log_io)
+        logger.adjoint_log_io = nothing
+    end
+    return nothing
 end
 
 function _emit_line(logger::SolverLogger, msg::String)
@@ -93,6 +113,10 @@ function _emit_line(logger::SolverLogger, msg::String)
     if logger.log_io !== nothing
         println(logger.log_io, msg)
         flush(logger.log_io)
+    end
+    if logger.adjoint_log_io !== nothing
+        println(logger.adjoint_log_io, msg)
+        flush(logger.adjoint_log_io)
     end
     return nothing
 end
@@ -108,6 +132,10 @@ function log_info!(logger::SolverLogger, msg::AbstractString)
         println(logger.log_io, "[Info] ", msg)
         flush(logger.log_io)
     end
+    if logger.adjoint_log_io !== nothing
+        println(logger.adjoint_log_io, "[Info] ", msg)
+        flush(logger.adjoint_log_io)
+    end
     return nothing
 end
 
@@ -122,6 +150,10 @@ function log_warn!(logger::SolverLogger, msg::AbstractString)
         println(logger.log_io, "[Warn] ", msg)
         flush(logger.log_io)
     end
+    if logger.adjoint_log_io !== nothing
+        println(logger.adjoint_log_io, "[Warn] ", msg)
+        flush(logger.adjoint_log_io)
+    end
     return nothing
 end
 
@@ -135,8 +167,8 @@ function _print_table_header!(logger::SolverLogger)
     return nothing
 end
 
-const _ADJ_TABLE_HEADER = " GMRES |     ||r||_2    |   Rel ||r||  |  PTC |     CFL    |  Time(s)"
-const _ADJ_TABLE_SEP = repeat("-", length(_ADJ_TABLE_HEADER) + 1)
+const _ADJ_TABLE_HEADER = " GMRES |    ||R||_2    |   Rel ||R||  |  PTC |     CFL    |  Time(s)"
+const _ADJ_TABLE_SEP = repeat("-", length(_ADJ_TABLE_HEADER))
 
 function log_adjoint_header!(
         logger::SolverLogger,
@@ -172,6 +204,19 @@ end
 function log_adjoint_footer!(logger::SolverLogger)
     logger.is_root || return nothing
     _emit_line(logger, _ADJ_TABLE_SEP)
+    return nothing
+end
+
+function log_adjoint_plot!(
+        logger::SolverLogger,
+        obj_name::AbstractString,
+        iters::AbstractVector{Float64},
+        rel_vals::AbstractVector{Float64}
+)
+    logger.is_root || return nothing
+    if logger.out_cfg.terminal_plot && length(iters) >= 2
+        _emit_line(logger, "\n" * render_braille_adjoint_plot(obj_name, iters, rel_vals))
+    end
     return nothing
 end
 
@@ -343,8 +388,10 @@ Flush and close all remaining file streams (`log_io`, `csv_io`) held by `logger`
 """
 function close_logger!(logger::SolverLogger)
     logger.log_io !== nothing && close(logger.log_io)
+    logger.adjoint_log_io !== nothing && close(logger.adjoint_log_io)
     logger.csv_io !== nothing && close(logger.csv_io)
     logger.log_io = nothing
+    logger.adjoint_log_io = nothing
     logger.csv_io = nothing
     return nothing
 end

@@ -35,50 +35,52 @@ function solve_adjoints!(
                      cfg.monitors[orig].adjoint]
     isempty(obj_positions) && return AdjointObjectiveResult[]
 
-    logger !== nothing && log_info!(
-        logger,
-        "Starting discrete adjoint solve for $(length(obj_positions)) objective(s)..."
-    )
-
-    M1 = build_block_csr_pattern(disc.topo, n_owned)
-    Δτ = ones(Float64, n_owned)
-    M1_T = transpose_block_csr(M1)
-    ilu_T = BlockILU0Preconditioner(M1_T)
-
-    op_steady = AdjointLinearOperator(
-        U, Δτ, disc, ws;
-        prec = isfinite(adj_cfg.ptc_cfl) ? nothing : ilu_T,
-        comm = comm,
-        order = disc.accuracy_order,
-        include_time_term = false,
-        exchange_halo = true,
-        freeze_limiter = false
-    )
-    if !isfinite(adj_cfg.ptc_cfl)
-        assemble_jacobian_1st!(M1, U, Δτ, disc, comm; include_time_term = false)
-        transpose_block_csr!(M1_T, M1)
-        factorize!(ilu_T, M1_T)
-    end
-    gmres_ws = KrylovGmresWorkspace(op_steady, adj_cfg)
-
-    bc_pack = extract_bc_params(cfg)
-    dU_obj = zeros(Float64, 5, dmesh.n_local)
-    rhs_mat = zeros(Float64, 5, n_owned)
-    dX = zeros(Float64, 3, dmesh.n_local)
-    dα_bc = zeros(Float64, length(bc_pack.values_dim))
-
-    adj_io = if is_root && !isempty(cfg.output.directory)
-        mkpath(cfg.output.directory)
-        io = open(joinpath(cfg.output.directory, "adjoint_history.csv"), "w")
-        println(io, "objective,iter,abs_residual,rel_residual,ptc_step,cfl,wall_time_s")
-        flush(io)
-        io
-    else
-        nothing
-    end
-
+    logger !== nothing && open_adjoint_log!(logger)
     results = AdjointObjectiveResult[]
+    adj_io = nothing
     try
+        logger !== nothing && log_info!(
+            logger,
+            "Starting discrete adjoint solve for $(length(obj_positions)) objective(s)..."
+        )
+
+        M1 = build_block_csr_pattern(disc.topo, n_owned)
+        Δτ = ones(Float64, n_owned)
+        M1_T = transpose_block_csr(M1)
+        ilu_T = BlockILU0Preconditioner(M1_T)
+
+        op_steady = AdjointLinearOperator(
+            U, Δτ, disc, ws;
+            prec = isfinite(adj_cfg.ptc_cfl) ? nothing : ilu_T,
+            comm = comm,
+            order = disc.accuracy_order,
+            include_time_term = false,
+            exchange_halo = true,
+            freeze_limiter = false
+        )
+        if !isfinite(adj_cfg.ptc_cfl)
+            assemble_jacobian_1st!(M1, U, Δτ, disc, comm; include_time_term = false)
+            transpose_block_csr!(M1_T, M1)
+            factorize!(ilu_T, M1_T)
+        end
+        gmres_ws = KrylovGmresWorkspace(op_steady, adj_cfg)
+
+        bc_pack = extract_bc_params(cfg)
+        dU_obj = zeros(Float64, 5, dmesh.n_local)
+        rhs_mat = zeros(Float64, 5, n_owned)
+        dX = zeros(Float64, 3, dmesh.n_local)
+        dα_bc = zeros(Float64, length(bc_pack.values_dim))
+
+        adj_io = if is_root && !isempty(cfg.output.directory)
+            mkpath(cfg.output.directory)
+            io = open(joinpath(cfg.output.directory, "adjoint_history.csv"), "w")
+            println(io, "objective,iter,abs_residual,rel_residual,ptc_step,cfl,wall_time_s")
+            flush(io)
+            io
+        else
+            nothing
+        end
+
         for (obj_idx, obj_pos) in enumerate(obj_positions)
             t0 = time()
             orig_idx = monitor_mgr.topo_order[obj_pos]
@@ -101,6 +103,8 @@ function solve_adjoints!(
             logger !== nothing &&
                 log_adjoint_header!(logger, obj_name, obj_idx, length(obj_positions))
             last_logged_iter = Ref(-1)
+            adj_iters = Float64[]
+            adj_rels = Float64[]
             ψ = zeros(Float64, 5, dmesh.n_local)
             lin_res = if isfinite(adj_cfg.ptc_cfl)
                 step_cb = (adj_io === nothing && logger === nothing) ? nothing :
@@ -115,6 +119,8 @@ function solve_adjoints!(
                         flush(adj_io)
                     end
                     if logger !== nothing
+                        push!(adj_iters, Float64(it))
+                        push!(adj_rels, Float64(rel_r))
                         log_adjoint_iter!(
                             logger, it, abs_r, rel_r, elapsed;
                             ptc_step = ptc_step, cfl = cfl_val
@@ -141,10 +147,13 @@ function solve_adjoints!(
                         )
                         flush(adj_io)
                     end
-                    if logger !== nothing &&
-                       (it == 0 || mod(it, 20) == 0 || rel_r <= adj_cfg.tolerance)
-                        log_adjoint_iter!(logger, it, abs_r, rel_r, elapsed)
-                        last_logged_iter[] = it
+                    if logger !== nothing
+                        push!(adj_iters, Float64(it))
+                        push!(adj_rels, Float64(rel_r))
+                        if it == 0 || mod(it, 20) == 0 || rel_r <= adj_cfg.tolerance
+                            log_adjoint_iter!(logger, it, abs_r, rel_r, elapsed)
+                            last_logged_iter[] = it
+                        end
                     end
                 end
                 res_gmres = _solve_adjoint_gmres!(
@@ -153,6 +162,11 @@ function solve_adjoints!(
                 )
                 if logger !== nothing
                     if last_logged_iter[] != res_gmres.n_iters
+                        if isempty(adj_iters) ||
+                           adj_iters[end] != Float64(res_gmres.n_iters)
+                            push!(adj_iters, Float64(res_gmres.n_iters))
+                            push!(adj_rels, Float64(res_gmres.rel_residual))
+                        end
                         log_adjoint_iter!(
                             logger, res_gmres.n_iters, res_gmres.abs_residual,
                             res_gmres.rel_residual, time() - t0
@@ -185,30 +199,35 @@ function solve_adjoints!(
             )
             push!(results, res)
 
-            logger !== nothing && log_info!(
-                logger,
-                @sprintf("Adjoint[%s]: J=%.6e, converged=%s, iters=%d, rel_res=%.3e, wall=%.2fs",
-                    obj_name, J_val, string(lin_res.converged), lin_res.n_iters,
-                    lin_res.rel_residual, dt)
-            )
+            if logger !== nothing
+                log_info!(
+                    logger,
+                    @sprintf("Adjoint[%s]: J=%.6e, converged=%s, iters=%d, rel_res=%.3e, wall=%.2fs",
+                        obj_name, J_val, string(lin_res.converged), lin_res.n_iters,
+                        lin_res.rel_residual, dt)
+                )
+                log_adjoint_plot!(logger, obj_name, adj_iters, adj_rels)
+            end
+        end
+
+        if adj_cfg.export_vtk
+            vtk_base = isempty(adj_cfg.vtk_prefix) ? "adjoint_" * cfg.output.vtk_prefix :
+                       adj_cfg.vtk_prefix
+            vtk_prefix = joinpath(cfg.output.directory, vtk_base)
+            export_adjoint_vtk(vtk_prefix, dmesh, disc, results, comm)
+            logger !== nothing &&
+                log_info!(logger, "Exported adjoint VTK to $(vtk_prefix)...")
+        end
+
+        if !isempty(adj_cfg.sensitivity_file)
+            sens_base = joinpath(cfg.output.directory, adj_cfg.sensitivity_file)
+            export_adjoint_sensitivities(sens_base, results, comm)
+            logger !== nothing &&
+                log_info!(logger, "Exported adjoint sensitivities to $(sens_base).{yml,csv}.")
         end
     finally
         adj_io !== nothing && close(adj_io)
-    end
-
-    if adj_cfg.export_vtk
-        vtk_base = isempty(adj_cfg.vtk_prefix) ? "adjoint_" * cfg.output.vtk_prefix :
-                   adj_cfg.vtk_prefix
-        vtk_prefix = joinpath(cfg.output.directory, vtk_base)
-        export_adjoint_vtk(vtk_prefix, dmesh, disc, results, comm)
-        logger !== nothing && log_info!(logger, "Exported adjoint VTK to $(vtk_prefix)...")
-    end
-
-    if !isempty(adj_cfg.sensitivity_file)
-        sens_base = joinpath(cfg.output.directory, adj_cfg.sensitivity_file)
-        export_adjoint_sensitivities(sens_base, results, comm)
-        logger !== nothing &&
-            log_info!(logger, "Exported adjoint sensitivities to $(sens_base).{yml,csv}.")
+        logger !== nothing && close_adjoint_log!(logger)
     end
 
     return results

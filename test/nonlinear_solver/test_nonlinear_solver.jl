@@ -1,8 +1,9 @@
 using Test
-using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_preconditioner,
-                       _smooth_rise_factor, check_state_positivity, check_state_update,
-                       compute_eq_ref_scales, compute_residual_norms, initial_cfl,
-                       line_search!, query_memory_mib, render_braille_residual_plot,
+using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step,
+                       _should_rebuild_preconditioner, _smooth_rise_factor,
+                       check_state_positivity, check_state_update, compute_eq_ref_scales,
+                       compute_residual_norms, initial_cfl, line_search!, query_memory_mib,
+                       render_braille_adjoint_plot, render_braille_residual_plot,
                        shrink_cfl, update_cfl
 
 @testset "Nonlinear Solver: PTC, Globalization, Logger & Steady Solve" begin
@@ -154,6 +155,30 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
             @test occursin("CONVERGED", meta_txt)
             braille = render_braille_residual_plot(res.history)
             @test occursin("Convergence Curve", braille)
+            adj_braille = render_braille_adjoint_plot(
+                "bump_drag", [0.0, 10.0, 20.0], [1.0, 1.0e-5, 1.0e-10]
+            )
+            @test occursin("Adjoint Convergence [bump_drag]:", adj_braille)
+            @test !isfile(joinpath(tmp, "adjoint_solver.log"))
+
+            logger_adj = SolverLogger(test_cfg, MPI.COMM_NULL; print_stdout = false)
+            Euler3DImplicit.open_adjoint_log!(logger_adj)
+            Euler3DImplicit.log_adjoint_header!(logger_adj, "bump_drag", 1, 1)
+            Euler3DImplicit.log_adjoint_iter!(
+                logger_adj, 20, 1.180698e+01, 8.110336e-01, 4.52)
+            Euler3DImplicit.log_adjoint_footer!(logger_adj)
+            Euler3DImplicit.log_adjoint_plot!(
+                logger_adj, "bump_drag", [0.0, 10.0, 20.0], [1.0, 1.0e-5, 1.0e-10]
+            )
+            Euler3DImplicit.close_adjoint_log!(logger_adj)
+            close_logger!(logger_adj)
+
+            adj_only_txt = read(joinpath(tmp, "adjoint_solver.log"), String)
+            adj_only_lines = split(adj_only_txt, '\n')
+            @test length(Euler3DImplicit._ADJ_TABLE_SEP) ==
+                  length(Euler3DImplicit._ADJ_TABLE_HEADER)
+            @test findall(" | ", adj_only_lines[3]) == findall(" | ", adj_only_lines[5])
+            @test occursin("Adjoint Convergence [bump_drag]:", adj_only_txt)
         end
 
         mktempdir() do tmp_div
