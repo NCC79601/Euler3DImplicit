@@ -83,7 +83,8 @@ function main()
     mpi_cmd = MPI.mpiexec()
     julia_exe = Base.julia_cmd()
     script_path = @__FILE__
-    color_flag = Base.have_color ? "--color=yes" : "--color=no"
+    color_flag = Base.have_color === true ? "--color=yes" :
+                 (Base.have_color === false ? "--color=no" : "--color=auto")
     worker_args = String[
         "--project=$proj_dir",
         color_flag,
