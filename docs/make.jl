@@ -16,7 +16,7 @@ makedocs(
     warnonly = false,
     format = Documenter.HTML(
         prettyurls = get(ENV, "CI", "false") == "true",
-        canonical = "https://NCC79601.github.io/Euler3DImplicit.jl",
+        canonical = "https://NCC79601.github.io/Euler3DImplicit",
         edit_link = "main",
         mathengine = Documenter.KaTeX(),
         collapselevel = 2,

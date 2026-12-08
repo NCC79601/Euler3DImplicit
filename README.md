@@ -1,0 +1,81 @@
+# Euler3DImplicit.jl
+
+[![Docs (dev)](https://img.shields.io/badge/docs-dev-blue.svg)](https://NCC79601.github.io/Euler3DImplicit/dev/)
+[![CI](https://github.com/NCC79601/Euler3DImplicit/actions/workflows/ci.yml/badge.svg)](https://github.com/NCC79601/Euler3DImplicit/actions/workflows/ci.yml)
+[![Codecov](https://codecov.io/gh/NCC79601/Euler3DImplicit/branch/main/graph/badge.svg)](https://codecov.io/gh/NCC79601/Euler3DImplicit)
+[![Code Style: SciML](https://img.shields.io/badge/code%20style-SciML-9558B2.svg)](https://github.com/SciML/SciMLStyle)
+
+Pure-Julia, MPI-parallel 3D unstructured **Jacobian-Free Newton-Krylov (JFNK)** compressible Euler solver and **discrete adjoint** solver built on median-dual finite-volume discretization and `Enzyme.jl` automatic differentiation.
+
+---
+
+## Key Features
+
+- **3D Unstructured Median-Dual FVM**: Simcenter STAR-CCM+ HDF5 `.cgns` reader, KDTree translational periodic pairing (`Master-Owned + Periodic Ghost 1-Ring Halo`), WLSQ primitive gradients via zero-allocation 3-column Modified Gram-Schmidt QR, smooth Nishikawa R3 / Venkatakrishnan limiters, and HLLC Riemann fluxes.
+- **MPI Parallelism & Preconditioning**: Periodic-contracted `Metis.jl` partitioning, `SymRCM.jl` reordering, right-preconditioned restarted GMRES (`Krylov.jl` + `MPIVector`) with Eisenstat-Walker forcing, edge-local forward-mode `Enzyme` 1st-order block Jacobian assembly, 0-overlap RAS, and `5×5` `SMatrix` Point-Block ILU(0).
+- **Nonlinear Globalization**: Pseudo-Transient Continuation (PTC) with step-coupled SER CFL evolution, Zhang-Hager non-monotone backtracking line search with Gaussian low-CFL rise envelope, Kelley 3-point quadratic step prediction, 1st-order warm-start, adaptive preconditioner lagging, and limiter freezing.
+- **Physical Monitors & Discrete Adjoint**: AD-safe surface, volume, KS-aggregated, and composite DAG monitors in SI units; implicit-function discrete adjoints (`(\partial\mathbf{R}/\partial\mathbf{U})^{\mathsf{T}} \psi = (\partial J/\partial\mathbf{U})^{\mathsf{T}}`) with reversible MPI `EnzymeRules`, Adjoint-PTC stabilization, and coupled geometric (`\mathrm{d}J/\mathrm{d}\mathbf{X}`) + BC parameter (`\mathrm{d}J/\mathrm{d}\boldsymbol{\alpha}_{\mathrm{bc}}`) derivatives.
+- **Self-Discovering YAML & Diagnostics**: `subtypes`-based config registry, non-overlapping `solver.log` / `adjoint_solver.log`, CSV histories, YAML metadata (`solver_meta.yml`, `adjoint_meta.yml`, `monitors.yml`, `adjoint_derivatives.yml`), terminal Braille plots, ParaView `.vtu`/`.pvtu` export, and a Dash live dashboard.
+
+---
+
+## Quick Start
+
+```bash
+git clone https://github.com/NCC79601/Euler3DImplicit.git
+cd Euler3DImplicit
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
+
+# Run the 3D transonic bump-channel benchmark on 4 MPI ranks
+julia --project=. scripts/run.jl examples/bump_channel_flow/bump_channel_flow_config.yml --np 4
+
+# Run the refined benchmark with monitors and discrete adjoint derivatives
+julia --project=. scripts/run.jl examples/bump_channel_flow_refine/bump_channel_flow_refine_config.yml --np 4 --output-dir /tmp/e3di_refine
+```
+
+Or run programmatically in Julia:
+
+```julia
+using Euler3DImplicit
+
+cfg = load_config("examples/bump_channel_flow/bump_channel_flow_config.yml")
+sim = solve(cfg)
+```
+
+Launch the interactive Dash convergence monitor:
+
+```bash
+julia --project=apps/dashboard -e 'using Pkg; Pkg.instantiate()'
+julia --project=apps/dashboard apps/dashboard/app.jl examples --port 8050
+```
+
+---
+
+## Testing & Coverage
+
+```bash
+# Fast tier (format + Aqua/JET + 12 serial unit & invariant suites)
+E3DI_TEST_SUITE=fast julia --project=. -e 'using Pkg; Pkg.test()'
+
+# Full tier (serial + all 6 1/2/4-rank MPI workers)
+julia --project=. -e 'using Pkg; Pkg.test()'
+
+# Merged multi-rank LCOV coverage report
+julia --project=. scripts/coverage.jl --suite full --lcov lcov.info --clean
+```
+
+---
+
+## Project Layout & Documentation
+
+```text
+├── src/                  # Core solver modules (config, parallel, mesh, physics, discretization,
+│                         # linear_solver, monitors, logging, nonlinear_solver, adjoint_solver, io)
+├── scripts/              # CLI MPI launcher (run.jl) and multi-rank LCOV merger (coverage.jl)
+├── apps/dashboard/       # Standalone Plotly/Dash live convergence monitoring app
+├── examples/             # Transonic bump-channel benchmark configs and STAR-CCM+ CGNS meshes
+├── docs/                 # Documenter.jl guide, YAML reference, theory derivations, and API manual
+└── test/                 # QA (Aqua/JET), unit/invariant suites, and 1/2/4-rank MPI workers
+```
+
+See the [User Guide](docs/src/guide/getting_started.md), [Configuration Reference](docs/src/reference/configuration.md), and [Theory Chapters](docs/src/theory/spatial_discretization.md) for mathematical derivations and complete schema documentation.

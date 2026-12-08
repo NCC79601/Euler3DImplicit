@@ -35,3 +35,17 @@ E3DI_TEST_SUITE=fast julia --project=. -e 'using Pkg; Pkg.test()'
 # Run a single test file directly
 julia --project=. -e 'push!(LOAD_PATH, joinpath(pwd(), "test")); using Test, Euler3DImplicit; include("test/monitors/test_monitors.jl")'
 ```
+
+## MPI-Aware Test Coverage (`scripts/coverage.jl`)
+
+When running `Pkg.test(; coverage = true)`, `test/mpi/test_mpi.jl` inspects `Base.JLOptions().code_coverage` and automatically propagates `--code-coverage=user` to every spawned MPI worker process. Each rank produces its own `.jl.<pid>.cov` file under `src/`, which `scripts/coverage.jl` collects, sums per executable line, exports to standard `lcov.info`, and summarizes by module:
+
+```bash
+# Run full suite (serial + all MPI workers) with coverage, write lcov.info, and clean .cov files
+julia --project=. scripts/coverage.jl --suite full --lcov lcov.info --clean
+
+# Run fast serial subset only or merge pre-existing .cov files
+julia --project=. scripts/coverage.jl --suite fast --clean
+julia --project=. scripts/coverage.jl --merge-only --lcov lcov.info --summary-md coverage_summary.md
+```
+
