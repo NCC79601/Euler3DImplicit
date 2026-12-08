@@ -94,10 +94,14 @@ using Euler3DImplicit: SMatrix, SVector, ldiv!
         eq0 = SVector(1.0, 0.0, 0.0, 0.5, 2.0)
         JET.@test_opt compute_eq_ref_scales(eq0, 2.3)
 
-        # Sprint 6 monitor field evaluators
+        # Sprint 6 monitor field evaluators & Sprint 7 adjoint hot helpers
         n_unit = SVector(0.0, 0.0, 1.0)
         JET.@test_opt evaluate_field(TotalPressureField(), W, n_unit, gas)
         JET.@test_opt evaluate_field(MachField(), W, n_unit, gas)
         JET.@test_opt evaluate_field(EntropyField(), W, n_unit, gas)
+        JET.@test_opt Euler3DImplicit._zero_workspace!(ResidualWorkspace{Float64}(4))
+        JET.@test_opt Euler3DImplicit._bc_param_count(
+            InletBC("in", String[], 1.0, 1.0, "normal_to_patch")
+        )
     end
 end

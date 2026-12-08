@@ -1,33 +1,3 @@
-function _residual_vjp_kernel!(
-        R::AbstractMatrix{T},
-        U::AbstractMatrix{T},
-        disc::SpatialDiscretization{T},
-        ws::ResidualWorkspace{T},
-        comm::MPI.Comm,
-        order::Int,
-        exchange_halo::Bool,
-        freeze_limiter::Bool
-) where {T}
-    if order == 1
-        compute_residual_1st!(R, U, disc, ws, comm; exchange_halo = exchange_halo)
-    else
-        compute_residual_2nd!(
-            R, U, disc, ws, comm; exchange_halo = exchange_halo,
-            freeze_limiter = freeze_limiter
-        )
-    end
-    return nothing
-end
-
-@inline function _zero_workspace!(ws::ResidualWorkspace{T}) where {T}
-    fill!(ws.W, zero(T))
-    fill!(ws.∇W, zero(T))
-    fill!(ws.W_min, zero(T))
-    fill!(ws.W_max, zero(T))
-    fill!(ws.Ψ, zero(T))
-    return nothing
-end
-
 """
     AdjointLinearOperator{T, SD, P}
 
@@ -94,6 +64,13 @@ Base.eltype(::Type{<:AdjointLinearOperator{T}}) where {T} = T
 Base.eltype(::AdjointLinearOperator{T}) where {T} = T
 Base.ndims(::AdjointLinearOperator) = 2
 
+function KrylovGmresWorkspace(
+        op::AdjointLinearOperator{T},
+        adj_cfg::AdjointSolverConfig
+) where {T <: AbstractFloat}
+    return KrylovGmresWorkspace(T, op.disc.n_owned, op.comm, adj_cfg.restart)
+end
+
 """
     compute_vjp!(
         w::AbstractVector{T},
@@ -132,7 +109,7 @@ function compute_vjp!(
 
     Enzyme.autodiff(
         Reverse,
-        _residual_vjp_kernel!,
+        _residual_kernel!,
         Const,
         Duplicated(op.R_buf, op.dR_buf),
         Duplicated(op.U, op.dU_buf),
@@ -181,77 +158,4 @@ function LinearAlgebra.mul!(
 ) where {T}
     compute_vjp!(w, op, v)
     return w
-end
-
-function _solve_adjoint_gmres!(
-        ψ_owned::AbstractMatrix{T},
-        op::AdjointLinearOperator{T},
-        rhs_mat::AbstractMatrix{T},
-        adj_cfg::AdjointSolverConfig,
-        gmres_ws;
-        on_iter = nothing
-)::LinearSolveResult where {T}
-    n_owned = op.disc.n_owned
-    n_vec = 5 * n_owned
-    b = MPIVector{T}(Vector{T}(undef, n_vec), op.comm)
-    @inbounds for i in 1:n_owned
-        off = 5 * (i - 1)
-        for q in 1:5
-            b.data[off + q] = rhs_mat[q, i]
-        end
-    end
-    b_norm = Float64(norm(b))
-    on_iter !== nothing && on_iter(0, b_norm, b_norm == 0.0 ? 0.0 : 1.0)
-    if b_norm == 0.0
-        fill!(ψ_owned, zero(T))
-        return LinearSolveResult(true, 0, 0.0, 0.0, 0)
-    end
-
-    op.eval_count[] = 0
-    cb = w -> begin
-        if on_iter !== nothing
-            res_hist = w.stats.residuals
-            if length(res_hist) > 1
-                it = length(res_hist) - 1
-                abs_r = Float64(res_hist[end])
-                on_iter(it, abs_r, abs_r / b_norm)
-            end
-        end
-        return false
-    end
-    Krylov.gmres!(
-        gmres_ws,
-        op,
-        b;
-        restart = true,
-        rtol = T(adj_cfg.tolerance),
-        atol = zero(T),
-        itmax = adj_cfg.max_iterations,
-        history = true,
-        callback = cb
-    )
-
-    y_sol = gmres_ws.x
-    if op.prec !== nothing
-        ldiv!(op.z_buf, op.prec, y_sol.data)
-    else
-        copyto!(op.z_buf, y_sol.data)
-    end
-    @inbounds for i in 1:n_owned
-        off = 5 * (i - 1)
-        for q in 1:5
-            ψ_owned[q, i] = op.z_buf[off + q]
-        end
-    end
-
-    stats = gmres_ws.stats
-    abs_res = isempty(stats.residuals) ? b_norm : Float64(stats.residuals[end])
-    rel_res = abs_res / b_norm
-    return LinearSolveResult(
-        stats.solved,
-        stats.niter,
-        rel_res,
-        abs_res,
-        op.eval_count[]
-    )
 end

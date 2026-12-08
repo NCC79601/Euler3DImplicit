@@ -1,25 +1,61 @@
-"""
-    BCParamMeta
+@inline _bc_param_count(::AbstractBoundaryCondition)::Int = 0
+@inline _bc_param_count(::InletBC)::Int = 2
+@inline _bc_param_count(::OutletBC)::Int = 1
+@inline _bc_param_count(::SupersonicInletBC)::Int = 3
+@inline _bc_param_count(::FarfieldBC)::Int = 3
 
-Metadata describing one differentiable dimensional boundary condition parameter.
-"""
-struct BCParamMeta
-    bc_index::Int
-    bc_name::String
-    param_name::String
-    key::String
-    unit::String
+function _push_bc_params!(
+        ::Vector{Float64},
+        ::Vector{BCParamMeta},
+        ::Int,
+        ::AbstractBoundaryCondition
+)
+    return nothing
 end
 
-"""
-    BCParamPack
+function _push_bc_params!(
+        vals::Vector{Float64},
+        meta::Vector{BCParamMeta},
+        idx::Int,
+        bc::InletBC
+)
+    push!(vals, bc.total_pressure)
+    push!(meta, BCParamMeta(
+        idx, bc.name, "total_pressure", "$(bc.name).total_pressure", "Pa"
+    ))
+    push!(vals, bc.total_temperature)
+    push!(meta, BCParamMeta(
+        idx, bc.name, "total_temperature", "$(bc.name).total_temperature", "K"
+    ))
+    return nothing
+end
 
-Ordered vector of non-geometric scalar boundary-condition parameters (`values_dim`) and
-their metadata (`meta`), used for evaluating `dJ/dα_bc = ∂J/∂α_bc - ψᵀ ∂R/∂α_bc`.
-"""
-struct BCParamPack
-    values_dim::Vector{Float64}
-    meta::Vector{BCParamMeta}
+function _push_bc_params!(
+        vals::Vector{Float64},
+        meta::Vector{BCParamMeta},
+        idx::Int,
+        bc::OutletBC
+)
+    push!(vals, bc.static_pressure)
+    push!(meta, BCParamMeta(
+        idx, bc.name, "static_pressure", "$(bc.name).static_pressure", "Pa"
+    ))
+    return nothing
+end
+
+function _push_bc_params!(
+        vals::Vector{Float64},
+        meta::Vector{BCParamMeta},
+        idx::Int,
+        bc::Union{SupersonicInletBC, FarfieldBC}
+)
+    push!(vals, bc.mach)
+    push!(meta, BCParamMeta(idx, bc.name, "mach", "$(bc.name).mach", "-"))
+    push!(vals, bc.pressure)
+    push!(meta, BCParamMeta(idx, bc.name, "pressure", "$(bc.name).pressure", "Pa"))
+    push!(vals, bc.temperature)
+    push!(meta, BCParamMeta(idx, bc.name, "temperature", "$(bc.name).temperature", "K"))
+    return nothing
 end
 
 """
@@ -32,34 +68,7 @@ function extract_bc_params(cfg::SimulationConfig)::BCParamPack
     vals = Float64[]
     meta = BCParamMeta[]
     for (idx, bc) in enumerate(cfg.physics.boundary_conditions)
-        if bc isa InletBC
-            push!(vals, bc.total_pressure)
-            push!(meta, BCParamMeta(
-                idx, bc.name, "total_pressure", "$(bc.name).total_pressure", "Pa"))
-            push!(vals, bc.total_temperature)
-            push!(meta, BCParamMeta(
-                idx, bc.name, "total_temperature", "$(bc.name).total_temperature", "K"))
-        elseif bc isa OutletBC
-            push!(vals, bc.static_pressure)
-            push!(meta, BCParamMeta(
-                idx, bc.name, "static_pressure", "$(bc.name).static_pressure", "Pa"))
-        elseif bc isa SupersonicInletBC
-            push!(vals, bc.mach)
-            push!(meta, BCParamMeta(idx, bc.name, "mach", "$(bc.name).mach", "-"))
-            push!(vals, bc.pressure)
-            push!(meta, BCParamMeta(idx, bc.name, "pressure", "$(bc.name).pressure", "Pa"))
-            push!(vals, bc.temperature)
-            push!(meta, BCParamMeta(
-                idx, bc.name, "temperature", "$(bc.name).temperature", "K"))
-        elseif bc isa FarfieldBC
-            push!(vals, bc.mach)
-            push!(meta, BCParamMeta(idx, bc.name, "mach", "$(bc.name).mach", "-"))
-            push!(vals, bc.pressure)
-            push!(meta, BCParamMeta(idx, bc.name, "pressure", "$(bc.name).pressure", "Pa"))
-            push!(vals, bc.temperature)
-            push!(meta, BCParamMeta(
-                idx, bc.name, "temperature", "$(bc.name).temperature", "K"))
-        end
+        _push_bc_params!(vals, meta, idx, bc)
     end
     return BCParamPack(vals, meta)
 end
@@ -153,18 +162,11 @@ end
 Return the starting parameter index in `BCParamPack.values_dim` for each BC in `bcs_nd`.
 """
 function bc_param_offsets(bcs_nd::Tuple)::Vector{Int}
-    offs = Int[]
+    offs = Vector{Int}(undef, length(bcs_nd))
     pos = 1
-    for pair in bcs_nd
-        bc = pair[2]
-        push!(offs, pos)
-        if bc isa InletBC
-            pos += 2
-        elseif bc isa OutletBC
-            pos += 1
-        elseif bc isa SupersonicInletBC || bc isa FarfieldBC
-            pos += 3
-        end
+    for (k, pair) in enumerate(bcs_nd)
+        offs[k] = pos
+        pos += _bc_param_count(pair[2])
     end
     return offs
 end
@@ -226,7 +228,8 @@ end
         comm::MPI.Comm
 )::T where {T}
     return _evaluate_surface_mass_flow(
-        mtype, field, mon_pdata, nothing, nothing, U, disc, comm)
+        mtype, field, mon_pdata, nothing, nothing, U, disc, comm
+    )
 end
 
 @inline function _eval_surface_mass_flow_at_bc(

@@ -298,7 +298,7 @@ function solve_steady!(
             )
             lin_res = solve_linear_system!(ΔU, op, R, cfg; rtol = η_k, lin_ws = lin_ws)
             total_gmres += lin_res.n_iters
-            total_jvp += lin_res.jvp_evals
+            total_jvp += lin_res.matvec_evals
             if rebuild
                 baseline_gmres = lin_res.n_iters
             end
@@ -367,7 +367,7 @@ function solve_steady!(
             eq_norms ./ eq_ref,
             ls_res.α,
             lin_res.n_iters,
-            lin_res.jvp_evals,
+            lin_res.matvec_evals,
             pc_rebuilt_any,
             limiter_frozen,
             time() - t_start,

@@ -11,6 +11,112 @@ struct WLSQOperators{T <: AbstractFloat}
     coeffs::Matrix{T}
 end
 
+function _compute_wlsq_qr_coeffs!(
+        coeffs::Matrix{T},
+        coords::Matrix{T},
+        offsets::Vector{Int},
+        neighbors::Vector{Int},
+        n_owned::Int,
+        grad_cfg::WLSQGradientConfig,
+        q_buf::Matrix{T},
+        w_buf::Vector{T}
+) where {T}
+    p_exp = T(grad_cfg.weight_power)
+    use_weights = grad_cfg.weighted && p_exp != zero(T)
+
+    @inbounds for i in 1:n_owned
+        r_start = offsets[i]
+        r_end = offsets[i + 1] - 1
+        m = r_end - r_start + 1
+        xi1, xi2, xi3 = coords[1, i], coords[2, i], coords[3, i]
+
+        for k in 1:m
+            pos = r_start + k - 1
+            j = neighbors[pos]
+            dx1 = coords[1, j] - xi1
+            dx2 = coords[2, j] - xi2
+            dx3 = coords[3, j] - xi3
+            dist = sqrt(dx1 * dx1 + dx2 * dx2 + dx3 * dx3)
+            wk = use_weights ? dist^(-p_exp) : one(T)
+            w_buf[k] = wk
+            q_buf[1, k] = wk * dx1
+            q_buf[2, k] = wk * dx2
+            q_buf[3, k] = wk * dx3
+        end
+
+        # 3-column Modified Gram-Schmidt QR (zero LAPACK calls, exact reverse AD).
+        s11 = zero(T)
+        for k in 1:m
+            s11 += q_buf[1, k]^2
+        end
+        r11 = sqrt(s11)
+        inv_r11 = one(T) / r11
+        for k in 1:m
+            q_buf[1, k] *= inv_r11
+        end
+
+        r12 = zero(T)
+        for k in 1:m
+            r12 += q_buf[1, k] * q_buf[2, k]
+        end
+        s22 = zero(T)
+        for k in 1:m
+            v = q_buf[2, k] - r12 * q_buf[1, k]
+            q_buf[2, k] = v
+            s22 += v * v
+        end
+        r22 = sqrt(s22)
+        inv_r22 = one(T) / r22
+        for k in 1:m
+            q_buf[2, k] *= inv_r22
+        end
+
+        r13 = zero(T)
+        r23 = zero(T)
+        for k in 1:m
+            r13 += q_buf[1, k] * q_buf[3, k]
+            r23 += q_buf[2, k] * q_buf[3, k]
+        end
+        s33 = zero(T)
+        for k in 1:m
+            v = q_buf[3, k] - r13 * q_buf[1, k] - r23 * q_buf[2, k]
+            q_buf[3, k] = v
+            s33 += v * v
+        end
+        r33 = sqrt(s33)
+        inv_r33 = one(T) / r33
+        for k in 1:m
+            q_buf[3, k] *= inv_r33
+        end
+
+        # Back-substitute R⁻¹ * Qᵀ * diag(w) without temporary matrices.
+        for k in 1:m
+            c3 = q_buf[3, k] * inv_r33
+            c2 = (q_buf[2, k] - r23 * c3) * inv_r22
+            c1 = (q_buf[1, k] - r12 * c2 - r13 * c3) * inv_r11
+            wk = w_buf[k]
+            pos = r_start + k - 1
+            coeffs[1, pos] = c1 * wk
+            coeffs[2, pos] = c2 * wk
+            coeffs[3, pos] = c3 * wk
+        end
+    end
+    return nothing
+end
+
+@inline function _compute_wlsq_qr_coeffs!(
+        coeffs::Matrix{T},
+        coords::Matrix{T},
+        wlsq::WLSQOperators{T},
+        grad_cfg::WLSQGradientConfig,
+        q_buf::Matrix{T},
+        w_buf::Vector{T}
+) where {T}
+    return _compute_wlsq_qr_coeffs!(
+        coeffs, coords, wlsq.offsets, wlsq.neighbors, wlsq.n_owned, grad_cfg, q_buf, w_buf
+    )
+end
+
 function _build_wlsq_operators(
         dmesh::DistributedMesh{T},
         geom_nd::DualGeometry{T},
@@ -25,17 +131,16 @@ function _build_wlsq_operators(
 
     offsets = Vector{Int}(undef, n_owned + 1)
     offsets[1] = 1
+    max_deg = 0
     @inbounds for i in 1:n_owned
         deg = topo.node_edge_offsets[i + 1] - topo.node_edge_offsets[i]
         offsets[i + 1] = offsets[i] + deg
+        max_deg = max(max_deg, deg)
     end
 
     nnz = offsets[end] - 1
     neighbors = Vector{Int}(undef, nnz)
     coeffs = Matrix{T}(undef, 3, nnz)
-
-    p_exp = T(grad_cfg.weight_power)
-    use_weights = grad_cfg.weighted && p_exp != zero(T)
 
     for i in 1:n_owned
         r_start = topo.node_edge_offsets[i]
@@ -44,36 +149,20 @@ function _build_wlsq_operators(
         m >= 3 || error("Vertex $i has only $m neighbors; cannot fit 3D WLSQ gradient.")
 
         xi = SVector{3, T}(coords[1, i], coords[2, i], coords[3, i])
-        A = Matrix{T}(undef, m, 3)
-        w = Vector{T}(undef, m)
         out_start = offsets[i]
-
         @inbounds for k in 1:m
             j = topo.node_neighbors[r_start + k - 1]
             neighbors[out_start + k - 1] = j
             dx = SVector{3, T}(coords[1, j], coords[2, j], coords[3, j]) - xi
-            dist = norm(dx)
-            dist > zero(T) || error("Zero-length edge ($i, $j) in WLSQ stencil.")
-            wk = use_weights ? dist^(-p_exp) : one(T)
-            w[k] = wk
-            A[k, 1] = wk * dx[1]
-            A[k, 2] = wk * dx[2]
-            A[k, 3] = wk * dx[3]
-        end
-
-        F = qr(A)
-        Q = Matrix(F.Q)
-        R_tri = UpperTriangular(F.R)
-        # C = R⁻¹ * Qᵀ gives g = C * (w .* ΔW); fold w[k] into column k of C.
-        C = R_tri \ transpose(Q)
-        @inbounds for k in 1:m
-            wk = w[k]
-            pos = out_start + k - 1
-            coeffs[1, pos] = C[1, k] * wk
-            coeffs[2, pos] = C[2, k] * wk
-            coeffs[3, pos] = C[3, k] * wk
+            norm(dx) > zero(T) || error("Zero-length edge ($i, $j) in WLSQ stencil.")
         end
     end
+
+    q_buf = Matrix{T}(undef, 3, max(1, max_deg))
+    w_buf = Vector{T}(undef, max(1, max_deg))
+    _compute_wlsq_qr_coeffs!(
+        coeffs, coords, offsets, neighbors, n_owned, grad_cfg, q_buf, w_buf
+    )
 
     return WLSQOperators{T}(n_owned, offsets, neighbors, coeffs)
 end
@@ -85,8 +174,8 @@ end
         cfg::SimulationConfig,
     ) -> WLSQOperators{T}
 
-Precompute geometric least-squares gradient weights via Householder QR factorization for
-every `owned` vertex using its edge-connected 1-ring neighborhood.
+Precompute geometric least-squares gradient weights via 3-column Modified Gram-Schmidt QR
+factorization for every `owned` vertex using its edge-connected 1-ring neighborhood.
 """
 function build_wlsq_operators(
         dmesh::DistributedMesh{T},

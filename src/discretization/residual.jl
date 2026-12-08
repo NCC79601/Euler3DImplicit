@@ -26,6 +26,15 @@ end
 
 ResidualWorkspace(dmesh::DistributedMesh{T}) where {T} = ResidualWorkspace{T}(dmesh.n_local)
 
+@inline function _zero_workspace!(ws::ResidualWorkspace{T}) where {T}
+    fill!(ws.W, zero(T))
+    fill!(ws.∇W, zero(T))
+    fill!(ws.W_min, zero(T))
+    fill!(ws.W_max, zero(T))
+    fill!(ws.Ψ, zero(T))
+    return nothing
+end
+
 """
     SpatialDiscretization{T, FL, L, BCs}
 
@@ -385,4 +394,25 @@ function compute_residual!(
         )
     end
     error("Unsupported accuracy_order $(order).")
+end
+
+function _residual_kernel!(
+        R::AbstractMatrix{T},
+        U::AbstractMatrix{T},
+        disc::SpatialDiscretization{T},
+        ws::ResidualWorkspace{T},
+        comm::MPI.Comm,
+        order::Int,
+        exchange_halo::Bool,
+        freeze_limiter::Bool
+) where {T}
+    if order == 1
+        compute_residual_1st!(R, U, disc, ws, comm; exchange_halo = exchange_halo)
+    else
+        compute_residual_2nd!(
+            R, U, disc, ws, comm; exchange_halo = exchange_halo,
+            freeze_limiter = freeze_limiter
+        )
+    end
+    return nothing
 end

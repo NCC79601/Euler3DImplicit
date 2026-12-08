@@ -1,22 +1,3 @@
-"""
-    AdjointObjectiveResult
-
-Solved discrete adjoint state and total sensitivity result for a single objective monitor
-using the implicit-function formulation `(∂R/∂U)ᵀ ψ = (∂J/∂U)ᵀ` and
-`dJ/dx = ∂J/∂x - ψᵀ ∂R/∂x`.
-"""
-struct AdjointObjectiveResult
-    name::String
-    value::Float64
-    converged::Bool
-    n_iters::Int
-    rel_residual::Float64
-    wall_time_s::Float64
-    ψ::Matrix{Float64}
-    dJ_dX::Matrix{Float64}
-    bc_sensitivities::Vector{Tuple{String, Float64, String}}
-end
-
 @inline function _eval_mon_tuple!(
         ::AbstractVector{T},
         ::Tuple{},
@@ -195,56 +176,70 @@ function _compute_residual_active!(
     return nothing
 end
 
+"""
+    _evaluate_active_residual_and_objective!(
+        coords_dim::Matrix{T},
+        α_bc::Vector{T},
+        act::AdjointActiveBuffers{T},
+        U::Matrix{T},
+        disc::SpatialDiscretization{T},
+        ctx::AdjointSensitivityContext,
+        comm::MPI.Comm,
+    ) -> T
+
+Shared AD-active evaluation of geometry/WLSQ, spatial residual `act.R_buf`, and scalar
+objective `J` (returned on rank 0) for both Reverse total sensitivity and Forward-AD tests.
+"""
+function _evaluate_active_residual_and_objective!(
+        coords_dim::Matrix{T},
+        α_bc::Vector{T},
+        act::AdjointActiveBuffers{T},
+        U::Matrix{T},
+        disc::SpatialDiscretization{T},
+        ctx::AdjointSensitivityContext,
+        comm::MPI.Comm
+)::T where {T}
+    recompute_geometry_and_wlsq!(
+        act.geom_nd,
+        act.bc_pdatas,
+        act.mon_pdatas,
+        act.wlsq_coeffs,
+        coords_dim,
+        ctx.diff_topo,
+        disc.wlsq,
+        ctx.grad_cfg,
+        disc.ref,
+        act.q_buf,
+        act.w_buf
+    )
+    _compute_residual_active!(
+        act.R_buf, U, disc, act.geom_nd, act.bc_pdatas, act.wlsq_coeffs, α_bc, act.ws, comm
+    )
+    _eval_mon_tuple_active!(
+        act.topo_vals, ctx.mons_tuple, 1, ctx.mon_map_idx, ctx.bc_match_idx, act.geom_nd,
+        act.bc_pdatas, act.mon_pdatas, α_bc, ctx.bc_offsets, U, disc, comm
+    )
+    is_root = comm == MPI.COMM_NULL || MPI.Comm_rank(comm) == 0
+    return is_root ? act.topo_vals[ctx.obj_topo_idx] : zero(T)
+end
+
 # Implicit-function sensitivity functional: J(U, X, α_bc) - ψᵀ R(U, X, α_bc), whose
 # reverse-AD derivative at fixed U yields dJ/dx = ∂J/∂x - ψᵀ ∂R/∂x.
 function _total_derivative_eval(
         coords_dim::Matrix{T},
         α_bc::Vector{T},
-        geom_nd::DualGeometry{T},
-        bc_pdatas::Vector{BoundaryPatchData{T}},
-        mon_pdatas::Vector{BoundaryPatchData{T}},
-        wlsq_coeffs::Matrix{T},
-        q_buf::Matrix{T},
-        w_buf::Vector{T},
-        ws::ResidualWorkspace{T},
-        R_buf::Matrix{T},
-        topo_vals::Vector{T},
+        act::AdjointActiveBuffers{T},
         U::Matrix{T},
         ψ::Matrix{T},
         disc::SpatialDiscretization{T},
-        mons_tuple::Tuple,
-        mon_map_idx::Vector{Int},
-        bc_match_idx::Vector{Int},
-        bc_offsets::Vector{Int},
-        obj_topo_idx::Int,
-        diff_topo::GeometryDiffTopology,
-        grad_cfg::WLSQGradientConfig,
+        ctx::AdjointSensitivityContext,
         comm::MPI.Comm
 )::T where {T}
-    recompute_geometry_and_wlsq!(
-        geom_nd,
-        bc_pdatas,
-        mon_pdatas,
-        wlsq_coeffs,
-        coords_dim,
-        diff_topo,
-        disc.wlsq,
-        grad_cfg,
-        disc.ref,
-        q_buf,
-        w_buf
+    J_val = _evaluate_active_residual_and_objective!(
+        coords_dim, α_bc, act, U, disc, ctx, comm
     )
-    _compute_residual_active!(
-        R_buf, U, disc, geom_nd, bc_pdatas, wlsq_coeffs, α_bc, ws, comm
-    )
-    _eval_mon_tuple_active!(
-        topo_vals, mons_tuple, 1, mon_map_idx, bc_match_idx, geom_nd,
-        bc_pdatas, mon_pdatas, α_bc, bc_offsets, U, disc, comm
-    )
-    is_root = comm == MPI.COMM_NULL || MPI.Comm_rank(comm) == 0
-    J_val = is_root ? topo_vals[obj_topo_idx] : zero(T)
-
     inner = zero(T)
+    R_buf = act.R_buf
     @inbounds for i in 1:(disc.n_owned), q in 1:5
 
         inner += ψ[q, i] * R_buf[q, i]
@@ -252,12 +247,13 @@ function _total_derivative_eval(
     return J_val - inner
 end
 
-function _prepare_adjoint_diff_buffers(
+function _build_adjoint_diff_workspace(
         dmesh::DistributedMesh{T},
         disc::SpatialDiscretization{T},
         mons_sub::Vector{Any},
+        obj_topo_idx::Int,
         cfg::SimulationConfig
-) where {T}
+)::AdjointDiffWorkspace{T} where {T}
     diff_topo = build_geometry_diff_topology(dmesh, disc, cfg, mons_sub)
     geom_work = DualGeometry{T}(
         copy(disc.geom.coords),
@@ -266,7 +262,8 @@ function _prepare_adjoint_diff_buffers(
         [copy(pn) for pn in disc.geom.patch_normals]
     )
     bc_pdatas = BoundaryPatchData{T}[BoundaryPatchData{T}(
-                                         pair[1].name, pair[1].owned_nodes, copy(pair[1].owned_normals),
+                                         pair[1].name, pair[1].owned_nodes,
+                                         copy(pair[1].owned_normals),
                                          pair[1].face_v1, pair[1].face_v2, pair[1].face_v3,
                                          copy(pair[1].face_areas)
                                      )
@@ -295,79 +292,61 @@ function _prepare_adjoint_diff_buffers(
             end
         end
     end
-    wlsq_coeffs = copy(disc.wlsq.coeffs)
-    q_buf = zeros(T, 3, max(1, diff_topo.max_deg))
-    w_buf = zeros(T, max(1, diff_topo.max_deg))
-    sh = clone_geometry_shadow(
-        geom_work, bc_pdatas, mon_pdatas, wlsq_coeffs, diff_topo.max_deg)
-    return (
-        diff_topo = diff_topo,
-        geom_work = geom_work,
-        bc_pdatas = bc_pdatas,
-        mon_pdatas = mon_pdatas,
-        mon_map_idx = mon_map_idx,
-        bc_match_idx = bc_match_idx,
-        wlsq_coeffs = wlsq_coeffs,
-        q_buf = q_buf,
-        w_buf = w_buf,
-        sh = sh
+
+    max_deg = max(1, diff_topo.max_deg)
+    act = AdjointActiveBuffers{T}(
+        geom_work,
+        bc_pdatas,
+        mon_pdatas,
+        copy(disc.wlsq.coeffs),
+        zeros(T, 3, max_deg),
+        zeros(T, max_deg),
+        ResidualWorkspace(dmesh),
+        zeros(T, 5, disc.n_owned),
+        zeros(T, length(mons_sub))
     )
+    dact = _clone_zero_active_buffers(act)
+    mons_tuple = Tuple(mons_sub)
+    ctx = AdjointSensitivityContext{typeof(mons_tuple)}(
+        diff_topo,
+        mons_tuple,
+        mon_map_idx,
+        bc_match_idx,
+        bc_param_offsets(disc.bcs),
+        obj_topo_idx,
+        cfg.physics.gradient
+    )
+    return AdjointDiffWorkspace{T, typeof(mons_tuple)}(act, dact, ctx)
 end
 
 function _compute_total_sensitivities!(
         dX::Matrix{Float64},
         dα_bc::Vector{Float64},
-        mons_tuple::Tuple,
-        obj_topo_idx::Int,
         ψ::Matrix{Float64},
         U::Matrix{Float64},
         dmesh::DistributedMesh{Float64},
         disc::SpatialDiscretization{Float64},
-        ws::ResidualWorkspace{Float64},
-        bufs,
+        diff_ws::AdjointDiffWorkspace{Float64},
         bc_pack::BCParamPack,
-        cfg::SimulationConfig,
         comm::MPI.Comm
 )
     coords_dim = copy(dmesh.raw_mesh.coords)
     α_bc = copy(bc_pack.values_dim)
     fill!(dX, 0.0)
     fill!(dα_bc, 0.0)
-    zero_geometry_shadow!(bufs.sh)
+    _zero_active_buffers!(diff_ws.dact)
 
-    dws = ResidualWorkspace(dmesh)
-    _zero_workspace!(dws)
-    R_buf = zeros(Float64, 5, disc.n_owned)
-    dR_buf = zeros(Float64, 5, disc.n_owned)
-    topo_vals = zeros(Float64, length(mons_tuple))
-    dtopo_vals = zeros(Float64, length(mons_tuple))
-
-    bc_offsets = bc_param_offsets(disc.bcs)
     Enzyme.autodiff(
         Reverse,
         _total_derivative_eval,
         Active,
         Duplicated(coords_dim, dX),
         Duplicated(α_bc, dα_bc),
-        Duplicated(bufs.geom_work, bufs.sh.dgeom),
-        Duplicated(bufs.bc_pdatas, bufs.sh.dbc),
-        Duplicated(bufs.mon_pdatas, bufs.sh.dmon),
-        Duplicated(bufs.wlsq_coeffs, bufs.sh.dwlsq),
-        Duplicated(bufs.q_buf, bufs.sh.dq_buf),
-        Duplicated(bufs.w_buf, bufs.sh.dw_buf),
-        Duplicated(ws, dws),
-        Duplicated(R_buf, dR_buf),
-        Duplicated(topo_vals, dtopo_vals),
+        Duplicated(diff_ws.act, diff_ws.dact),
         Const(U),
         Const(ψ),
         Const(disc),
-        Const(mons_tuple),
-        Const(bufs.mon_map_idx),
-        Const(bufs.bc_match_idx),
-        Const(bc_offsets),
-        Const(obj_topo_idx),
-        Const(bufs.diff_topo),
-        Const(cfg.physics.gradient),
+        Const(diff_ws.ctx),
         Const(comm)
     )
 

@@ -8,7 +8,7 @@ struct LinearSolveResult
     n_iters::Int
     rel_residual::Float64
     abs_residual::Float64
-    jvp_evals::Int
+    matvec_evals::Int
 end
 
 """
@@ -77,16 +77,113 @@ struct KrylovGmresWorkspace{T <: AbstractFloat, WS}
 end
 
 function KrylovGmresWorkspace(
+        ::Type{T},
+        n_owned::Int,
+        comm::MPI.Comm,
+        restart::Int
+) where {T <: AbstractFloat}
+    n_vec = 5 * n_owned
+    b = MPIVector{T}(Vector{T}(undef, n_vec), comm)
+    b_empty = MPIVector{T}(T[], comm)
+    kc = Krylov.KrylovConstructor(b; vm_empty = b_empty)
+    mem = min(n_vec, restart)
+    gmres_ws = Krylov.GmresWorkspace(kc; memory = mem)
+    return KrylovGmresWorkspace{T, typeof(gmres_ws)}(b, gmres_ws)
+end
+
+function KrylovGmresWorkspace(
         op::JFNKLinearOperator{T},
         lin::LinearSolverConfig
 ) where {T <: AbstractFloat}
-    n_vec = 5 * op.disc.n_owned
-    b = MPIVector{T}(Vector{T}(undef, n_vec), op.comm)
-    b_empty = MPIVector{T}(T[], op.comm)
-    kc = Krylov.KrylovConstructor(b; vm_empty = b_empty)
-    mem = min(n_vec, lin.restart)
-    gmres_ws = Krylov.GmresWorkspace(kc; memory = mem)
-    return KrylovGmresWorkspace{T, typeof(gmres_ws)}(b, gmres_ws)
+    return KrylovGmresWorkspace(T, op.disc.n_owned, op.comm, lin.restart)
+end
+
+function _solve_right_preconditioned_gmres!(
+        sol_mat::AbstractMatrix{T},
+        op,
+        rhs_mat::AbstractMatrix{T},
+        rhs_sign::T,
+        rtol::Float64,
+        max_iters::Int,
+        ws::KrylovGmresWorkspace{T};
+        on_iter = nothing
+)::LinearSolveResult where {T <: AbstractFloat}
+    n_owned = op.disc.n_owned
+    b = ws.b
+    gmres_ws = ws.gmres_ws
+    b_data = b.data
+    @inbounds for i in 1:n_owned
+        off = 5 * (i - 1)
+        for q in 1:5
+            b_data[off + q] = rhs_sign * rhs_mat[q, i]
+        end
+    end
+    b_norm = Float64(norm(b))
+    on_iter !== nothing && on_iter(0, b_norm, b_norm == 0.0 ? 0.0 : 1.0)
+    if b_norm == 0.0
+        fill!(sol_mat, zero(T))
+        return LinearSolveResult(true, 0, 0.0, 0.0, 0)
+    end
+
+    op.eval_count[] = 0
+    if on_iter === nothing
+        Krylov.gmres!(
+            gmres_ws,
+            op,
+            b;
+            restart = true,
+            rtol = T(rtol),
+            atol = zero(T),
+            itmax = max_iters,
+            history = true
+        )
+    else
+        cb = w -> begin
+            res_hist = w.stats.residuals
+            if length(res_hist) > 1
+                it = length(res_hist) - 1
+                abs_r = Float64(res_hist[end])
+                on_iter(it, abs_r, abs_r / b_norm)
+            end
+            return false
+        end
+        Krylov.gmres!(
+            gmres_ws,
+            op,
+            b;
+            restart = true,
+            rtol = T(rtol),
+            atol = zero(T),
+            itmax = max_iters,
+            history = true,
+            callback = cb
+        )
+    end
+
+    y_sol = gmres_ws.x
+    if op.prec !== nothing
+        ldiv!(op.z_buf, op.prec, y_sol.data)
+    else
+        copyto!(op.z_buf, y_sol.data)
+    end
+
+    @inbounds for i in 1:n_owned
+        off = 5 * (i - 1)
+        for q in 1:5
+            sol_mat[q, i] = op.z_buf[off + q]
+        end
+    end
+
+    stats = gmres_ws.stats
+    abs_res = isempty(stats.residuals) ? b_norm : Float64(stats.residuals[end])
+    rel_res = abs_res / b_norm
+    return LinearSolveResult(
+        stats.solved,
+        stats.niter,
+        rel_res,
+        abs_res,
+        op.eval_count[]
+    )
 end
 
 function _solve_linear_backend!(
@@ -121,60 +218,9 @@ function _solve_linear_backend!(
     prec_cfg.ras_overlap == 0 ||
         error("RAS overlap=$(prec_cfg.ras_overlap) is not implemented yet (use 0).")
 
-    n_owned = op.disc.n_owned
-    n_vec = 5 * n_owned
-
     ws = lin_ws !== nothing ? lin_ws : KrylovGmresWorkspace(op, lin)
-    b = ws.b
-    gmres_ws = ws.gmres_ws
-    b_data = b.data
-    @inbounds for i in 1:n_owned
-        off = 5 * (i - 1)
-        for q in 1:5
-            b_data[off + q] = -R[q, i]
-        end
-    end
-    b_norm = Float64(norm(b))
-    if b_norm == 0.0
-        fill!(ΔU, zero(T))
-        return LinearSolveResult(true, 0, 0.0, 0.0, 0)
-    end
-
-    op.eval_count[] = 0
-    Krylov.gmres!(
-        gmres_ws,
-        op,
-        b;
-        restart = true,
-        rtol = T(tol),
-        atol = zero(T),
-        itmax = lin.max_iterations,
-        history = true
-    )
-
-    y_sol = gmres_ws.x
-    if op.prec !== nothing
-        ldiv!(op.z_buf, op.prec, y_sol.data)
-    else
-        copyto!(op.z_buf, y_sol.data)
-    end
-
-    @inbounds for i in 1:n_owned
-        off = 5 * (i - 1)
-        for q in 1:5
-            ΔU[q, i] = op.z_buf[off + q]
-        end
-    end
-
-    stats = gmres_ws.stats
-    abs_res = isempty(stats.residuals) ? b_norm : Float64(stats.residuals[end])
-    rel_res = abs_res / b_norm
-    return LinearSolveResult(
-        stats.solved,
-        stats.niter,
-        rel_res,
-        abs_res,
-        op.eval_count[]
+    return _solve_right_preconditioned_gmres!(
+        ΔU, op, R, -one(T), tol, lin.max_iterations, ws
     )
 end
 

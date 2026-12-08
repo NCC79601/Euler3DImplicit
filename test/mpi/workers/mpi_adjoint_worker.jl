@@ -35,11 +35,21 @@ function _make_mpi_adjoint_cfg(out_dir::AbstractString)
         bcs,
         base_cfg.physics.initial_conditions
     )
+    nl = base_cfg.solver.nonlinear_solver
+    nl_new = NonlinearSolverConfig(
+        nl.ptc,
+        nl.line_search,
+        nl.preconditioner_lagging,
+        nl.limiter_freezing,
+        nl.first_order_startup,
+        ConstRelativeResidualDrop(1.0e-12),
+        nl.max_iterations
+    )
     adj_cfg = AdjointSolverConfig(100, 500, 1.0e-10, true, "", "adjoint_sensitivities", Inf)
     solver_new = SolverConfig(
         base_cfg.solver.parallel,
         base_cfg.solver.linear_solver,
-        base_cfg.solver.nonlinear_solver,
+        nl_new,
         adj_cfg
     )
     out_new = OutputConfig(

@@ -1,52 +1,3 @@
-"""
-    PatchFaceDiff
-
-Fixed integer orientation metadata for one boundary triangle contributing to
-`DualGeometry.patch_normals`.
-"""
-struct PatchFaceDiff
-    a::Int
-    b::Int
-    c::Int
-    ka::Int
-    kb::Int
-    kc::Int
-    sign::Int8
-end
-
-"""
-    PatchDataDiff
-
-Fixed integer mappings updating one `BoundaryPatchData` (`owned_normals` from
-`DualGeometry.patch_normals` and `face_areas` from mesh triangle vertices).
-"""
-struct PatchDataDiff
-    node_pid::Vector{Int}
-    node_kp::Vector{Int}
-    node_kbc::Vector{Int}
-    face_signs::Vector{Int8}
-end
-
-"""
-    GeometryDiffTopology
-
-Pure integer/Int8 topological metadata precomputed once for reverse- and forward-mode
-differentiation of median-dual geometry, boundary patches, and WLSQ gradient weights
-with respect to volumetric mesh coordinates `X`.
-"""
-struct GeometryDiffTopology
-    tet_v1::Vector{Int}
-    tet_v2::Vector{Int}
-    tet_v3::Vector{Int}
-    tet_v4::Vector{Int}
-    tet_edge_idx::Matrix{Int}
-    tet_edge_sign::Matrix{Int8}
-    patch_faces::Vector{Vector{PatchFaceDiff}}
-    bc_diffs::Vector{PatchDataDiff}
-    mon_diffs::Vector{Union{Nothing, PatchDataDiff}}
-    max_deg::Int
-end
-
 function _build_patch_data_diff(
         topo::DualTopology,
         raw::RawMesh,
@@ -77,8 +28,10 @@ function _build_patch_data_diff(
     @inbounds for f in 1:n_f
         a, b, c = pdata.face_v1[f], pdata.face_v2[f], pdata.face_v3[f]
         d = opp_map[_sorted_tri_key(a, b, c)]
-        xa, xb, xc, xd = node_coord(raw, a), node_coord(raw, b), node_coord(raw, c),
-        node_coord(raw, d)
+        xa = node_coord(raw, a)
+        xb = node_coord(raw, b)
+        xc = node_coord(raw, c)
+        xd = node_coord(raw, d)
         xf = (xa + xb + xc) / 3.0
         af = 0.5 * cross(xb - xa, xc - xa)
         face_signs[f] = dot(af, xf - xd) < 0.0 ? Int8(-1) : Int8(1)
@@ -124,8 +77,10 @@ function build_geometry_diff_topology(
     @inbounds for c in 1:nc
         cv = cell_vertices(raw, c)
         v1, v2, v3, v4 = cv[1], cv[2], cv[3], cv[4]
-        x1, x2, x3, x4 = node_coord(raw, v1), node_coord(raw, v2), node_coord(raw, v3),
-        node_coord(raw, v4)
+        x1 = node_coord(raw, v1)
+        x2 = node_coord(raw, v2)
+        x3 = node_coord(raw, v3)
+        x4 = node_coord(raw, v4)
         if dot(x2 - x1, cross(x3 - x1, x4 - x1)) < 0.0
             v3, v4 = v4, v3
         end
@@ -155,8 +110,10 @@ function build_geometry_diff_topology(
             fv = patch_face_vertices(patch, f)
             a, b, c3 = fv[1], fv[2], fv[3]
             d = opp_map[_sorted_tri_key(a, b, c3)]
-            xa, xb, xc, xd = node_coord(raw, a), node_coord(raw, b), node_coord(raw, c3),
-            node_coord(raw, d)
+            xa = node_coord(raw, a)
+            xb = node_coord(raw, b)
+            xc = node_coord(raw, c3)
+            xd = node_coord(raw, d)
             xf = (xa + xb + xc) / 3.0
             af = 0.5 * cross(xb - xa, xc - xa)
             sgn = dot(af, xf - xd) < 0.0 ? Int8(-1) : Int8(1)
@@ -180,7 +137,8 @@ function build_geometry_diff_topology(
             push!(
                 mon_diffs,
                 _build_patch_data_diff(
-                    topo, raw, rmon.pdata, rmon.cfg.patch_names, opp_map)
+                    topo, raw, rmon.pdata, rmon.cfg.patch_names, opp_map
+                )
             )
         else
             push!(mon_diffs, nothing)

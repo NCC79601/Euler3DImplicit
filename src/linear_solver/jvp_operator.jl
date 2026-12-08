@@ -1,24 +1,3 @@
-function _residual_kernel!(
-        R::AbstractMatrix{T},
-        U::AbstractMatrix{T},
-        disc::SpatialDiscretization{T},
-        ws::ResidualWorkspace{T},
-        comm::MPI.Comm,
-        order::Int,
-        exchange_halo::Bool,
-        freeze_limiter::Bool
-) where {T}
-    if order == 1
-        compute_residual_1st!(R, U, disc, ws, comm; exchange_halo = exchange_halo)
-    else
-        compute_residual_2nd!(
-            R, U, disc, ws, comm; exchange_halo = exchange_halo,
-            freeze_limiter = freeze_limiter
-        )
-    end
-    return nothing
-end
-
 """
     JFNKLinearOperator{T, SD, P}
 

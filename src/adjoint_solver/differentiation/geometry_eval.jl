@@ -32,97 +32,6 @@ function _update_patch_data_normals!(
     return nothing
 end
 
-function _recompute_wlsq_qr!(
-        coeffs::Matrix{T},
-        coords::Matrix{T},
-        wlsq::WLSQOperators{T},
-        grad_cfg::WLSQGradientConfig,
-        q_buf::Matrix{T},
-        w_buf::Vector{T}
-) where {T}
-    p_exp = T(grad_cfg.weight_power)
-    use_weights = grad_cfg.weighted && p_exp != zero(T)
-
-    @inbounds for i in 1:(wlsq.n_owned)
-        r_start = wlsq.offsets[i]
-        r_end = wlsq.offsets[i + 1] - 1
-        m = r_end - r_start + 1
-        xi1, xi2, xi3 = coords[1, i], coords[2, i], coords[3, i]
-
-        for k in 1:m
-            pos = r_start + k - 1
-            j = wlsq.neighbors[pos]
-            dx1 = coords[1, j] - xi1
-            dx2 = coords[2, j] - xi2
-            dx3 = coords[3, j] - xi3
-            dist = sqrt(dx1 * dx1 + dx2 * dx2 + dx3 * dx3)
-            wk = use_weights ? dist^(-p_exp) : one(T)
-            w_buf[k] = wk
-            q_buf[1, k] = wk * dx1
-            q_buf[2, k] = wk * dx2
-            q_buf[3, k] = wk * dx3
-        end
-
-        # 3-column Modified Gram-Schmidt QR (zero LAPACK calls, exact reverse AD).
-        s11 = zero(T)
-        for k in 1:m
-            s11 += q_buf[1, k]^2
-        end
-        r11 = sqrt(s11)
-        inv_r11 = one(T) / r11
-        for k in 1:m
-            q_buf[1, k] *= inv_r11
-        end
-
-        r12 = zero(T)
-        for k in 1:m
-            r12 += q_buf[1, k] * q_buf[2, k]
-        end
-        s22 = zero(T)
-        for k in 1:m
-            v = q_buf[2, k] - r12 * q_buf[1, k]
-            q_buf[2, k] = v
-            s22 += v * v
-        end
-        r22 = sqrt(s22)
-        inv_r22 = one(T) / r22
-        for k in 1:m
-            q_buf[2, k] *= inv_r22
-        end
-
-        r13 = zero(T)
-        r23 = zero(T)
-        for k in 1:m
-            r13 += q_buf[1, k] * q_buf[3, k]
-            r23 += q_buf[2, k] * q_buf[3, k]
-        end
-        s33 = zero(T)
-        for k in 1:m
-            v = q_buf[3, k] - r13 * q_buf[1, k] - r23 * q_buf[2, k]
-            q_buf[3, k] = v
-            s33 += v * v
-        end
-        r33 = sqrt(s33)
-        inv_r33 = one(T) / r33
-        for k in 1:m
-            q_buf[3, k] *= inv_r33
-        end
-
-        # Back-substitute R⁻¹ * Qᵀ * diag(w) without temporary matrices.
-        for k in 1:m
-            c3 = q_buf[3, k] * inv_r33
-            c2 = (q_buf[2, k] - r23 * c3) * inv_r22
-            c1 = (q_buf[1, k] - r12 * c2 - r13 * c3) * inv_r11
-            wk = w_buf[k]
-            pos = r_start + k - 1
-            coeffs[1, pos] = c1 * wk
-            coeffs[2, pos] = c2 * wk
-            coeffs[3, pos] = c3 * wk
-        end
-    end
-    return nothing
-end
-
 """
     recompute_geometry_and_wlsq!(
         geom_nd::DualGeometry{T},
@@ -237,63 +146,43 @@ function recompute_geometry_and_wlsq!(
         )
     end
 
-    _recompute_wlsq_qr!(wlsq_coeffs, geom_nd.coords, wlsq_ops, grad_cfg, q_buf, w_buf)
+    _compute_wlsq_qr_coeffs!(
+        wlsq_coeffs, geom_nd.coords, wlsq_ops, grad_cfg, q_buf, w_buf
+    )
     return nothing
 end
 
-function clone_geometry_shadow(
-        geom_nd::DualGeometry{T},
-        bc_pdatas::Vector{BoundaryPatchData{T}},
-        mon_pdatas::Vector{BoundaryPatchData{T}},
-        wlsq_coeffs::Matrix{T},
-        max_deg::Int
-) where {T}
+function _clone_zero_active_buffers(act::AdjointActiveBuffers{T})::AdjointActiveBuffers{T} where {T}
     dgeom = DualGeometry{T}(
-        zeros(T, size(geom_nd.coords)),
-        zeros(T, length(geom_nd.volumes)),
-        zeros(T, size(geom_nd.edge_normals)),
-        [zeros(T, size(pn)) for pn in geom_nd.patch_normals]
+        zeros(T, size(act.geom_nd.coords)),
+        zeros(T, length(act.geom_nd.volumes)),
+        zeros(T, size(act.geom_nd.edge_normals)),
+        [zeros(T, size(pn)) for pn in act.geom_nd.patch_normals]
     )
-    dbc = [BoundaryPatchData{T}(
-               pd.name, pd.owned_nodes, zeros(T, size(pd.owned_normals)),
-               pd.face_v1, pd.face_v2, pd.face_v3, zeros(T, size(pd.face_areas))
-           )
-           for pd in bc_pdatas]
-    dmon = [BoundaryPatchData{T}(
-                pd.name, pd.owned_nodes, zeros(T, size(pd.owned_normals)),
-                pd.face_v1, pd.face_v2, pd.face_v3, zeros(T, size(pd.face_areas))
-            )
-            for pd in mon_pdatas]
-    dwlsq = zeros(T, size(wlsq_coeffs))
-    dq_buf = zeros(T, 3, max(1, max_deg))
-    dw_buf = zeros(T, max(1, max_deg))
-    return (
-        dgeom = dgeom,
-        dbc = dbc,
-        dmon = dmon,
-        dwlsq = dwlsq,
-        dq_buf = dq_buf,
-        dw_buf = dw_buf
+    dbc = BoundaryPatchData{T}[BoundaryPatchData{T}(
+                                   pd.name, pd.owned_nodes, zeros(T, size(pd.owned_normals)),
+                                   pd.face_v1, pd.face_v2, pd.face_v3,
+                                   zeros(T, size(pd.face_areas))
+                               )
+                               for pd in act.bc_pdatas]
+    dmon = BoundaryPatchData{T}[BoundaryPatchData{T}(
+                                    pd.name, pd.owned_nodes,
+                                    zeros(T, size(pd.owned_normals)),
+                                    pd.face_v1, pd.face_v2, pd.face_v3,
+                                    zeros(T, size(pd.face_areas))
+                                )
+                                for pd in act.mon_pdatas]
+    dws = ResidualWorkspace{T}(size(act.ws.W, 2))
+    _zero_workspace!(dws)
+    return AdjointActiveBuffers{T}(
+        dgeom,
+        dbc,
+        dmon,
+        zeros(T, size(act.wlsq_coeffs)),
+        zeros(T, size(act.q_buf)),
+        zeros(T, length(act.w_buf)),
+        dws,
+        zeros(T, size(act.R_buf)),
+        zeros(T, length(act.topo_vals))
     )
-end
-
-function zero_geometry_shadow!(sh)
-    fill!(sh.dgeom.coords, 0.0)
-    fill!(sh.dgeom.volumes, 0.0)
-    fill!(sh.dgeom.edge_normals, 0.0)
-    for pn in sh.dgeom.patch_normals
-        fill!(pn, 0.0)
-    end
-    for pd in sh.dbc
-        fill!(pd.owned_normals, 0.0)
-        fill!(pd.face_areas, 0.0)
-    end
-    for pd in sh.dmon
-        fill!(pd.owned_normals, 0.0)
-        fill!(pd.face_areas, 0.0)
-    end
-    fill!(sh.dwlsq, 0.0)
-    fill!(sh.dq_buf, 0.0)
-    fill!(sh.dw_buf, 0.0)
-    return nothing
 end

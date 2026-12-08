@@ -11,8 +11,8 @@ using Enzyme: Enzyme, EnzymeRules, Active, BatchDuplicated, Const, Duplicated,
 using HDF5: HDF5, attrs, h5open, read_attribute
 using InteractiveUtils: subtypes
 using Krylov: Krylov
-using LinearAlgebra: LinearAlgebra, I, UpperTriangular, axpby!, axpy!, cross, dot, ldiv!,
-                     mul!, norm, normalize, qr, rmul!
+using LinearAlgebra: LinearAlgebra, I, axpby!, axpy!, cross, dot, ldiv!,
+                     mul!, norm, normalize, rmul!
 using Metis: Metis
 using MPI: MPI
 using NearestNeighbors: KDTree, nn
@@ -84,13 +84,16 @@ include("monitors/manager.jl")
 include("utils/logger.jl")
 include("utils/braille_plot.jl")
 include("nonlinear_solver/newton_ptc.jl")
-include("adjoint/geometry_diff_topo.jl")
-include("adjoint/geometry_diff.jl")
-include("adjoint/bc_params.jl")
-include("adjoint/vjp_operator.jl")
-include("adjoint/total_derivative.jl")
-include("adjoint/solve.jl")
-include("adjoint/export.jl")
+include("adjoint_solver/types.jl")
+include("adjoint_solver/differentiation/geometry_topo.jl")
+include("adjoint_solver/differentiation/geometry_eval.jl")
+include("adjoint_solver/differentiation/bc_params.jl")
+include("adjoint_solver/vjp_operator.jl")
+include("adjoint_solver/linear_solve.jl")
+include("adjoint_solver/sensitivity.jl")
+include("adjoint_solver/verify.jl")
+include("adjoint_solver/solve.jl")
+include("adjoint_solver/export.jl")
 include("nonlinear_solver/driver.jl")
 
 # Abstract extension interfaces

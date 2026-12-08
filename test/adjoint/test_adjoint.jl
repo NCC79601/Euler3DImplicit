@@ -2,7 +2,7 @@ using Test
 using Euler3DImplicit
 using Euler3DImplicit: MPI, dot, norm, YAML, build_block_csr_pattern,
                        assemble_jacobian_1st!, JFNKLinearOperator, compute_jvp!,
-                       BlockILU0Preconditioner, factorize!, _prepare_adjoint_diff_buffers,
+                       BlockILU0Preconditioner, factorize!, _build_adjoint_diff_workspace,
                        latest_monitor_values
 
 function _make_adjoint_test_config(
@@ -151,32 +151,33 @@ end
         @test length(sim.adjoint) == 3
 
         @testset "GeometryDiffTopology & recompute_geometry_and_wlsq! Exactness" begin
-            bufs = _prepare_adjoint_diff_buffers(
-                dmesh, disc, sim.monitors.resolved, cfg_main
+            diff_ws = _build_adjoint_diff_workspace(
+                dmesh, disc, sim.monitors.resolved, length(sim.monitors.resolved), cfg_main
             )
+            act = diff_ws.act
             recompute_geometry_and_wlsq!(
-                bufs.geom_work,
-                bufs.bc_pdatas,
-                bufs.mon_pdatas,
-                bufs.wlsq_coeffs,
+                act.geom_nd,
+                act.bc_pdatas,
+                act.mon_pdatas,
+                act.wlsq_coeffs,
                 copy(dmesh.raw_mesh.coords),
-                bufs.diff_topo,
+                diff_ws.ctx.diff_topo,
                 disc.wlsq,
                 cfg_main.physics.gradient,
                 disc.ref,
-                bufs.q_buf,
-                bufs.w_buf
+                act.q_buf,
+                act.w_buf
             )
-            @test maximum(abs, bufs.geom_work.coords .- disc.geom.coords) == 0.0
-            @test maximum(abs, bufs.geom_work.volumes .- disc.geom.volumes) < 1.0e-14
-            @test maximum(abs, bufs.geom_work.edge_normals .- disc.geom.edge_normals) <
+            @test maximum(abs, act.geom_nd.coords .- disc.geom.coords) == 0.0
+            @test maximum(abs, act.geom_nd.volumes .- disc.geom.volumes) < 1.0e-14
+            @test maximum(abs, act.geom_nd.edge_normals .- disc.geom.edge_normals) <
                   1.0e-14
-            @test maximum(abs, bufs.wlsq_coeffs .- disc.wlsq.coeffs) < 1.0e-12
+            @test maximum(abs, act.wlsq_coeffs .- disc.wlsq.coeffs) < 1.0e-14
             for (k, pair) in enumerate(disc.bcs)
                 @test maximum(
-                    abs, bufs.bc_pdatas[k].owned_normals .- pair[1].owned_normals
+                    abs, act.bc_pdatas[k].owned_normals .- pair[1].owned_normals
                 ) < 1.0e-14
-                @test maximum(abs, bufs.bc_pdatas[k].face_areas .- pair[1].face_areas) <
+                @test maximum(abs, act.bc_pdatas[k].face_areas .- pair[1].face_areas) <
                       1.0e-14
             end
         end
