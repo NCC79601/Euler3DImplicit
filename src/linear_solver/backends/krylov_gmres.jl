@@ -1,7 +1,7 @@
 """
     LinearSolveResult
 
-Diagnostic summary returned by [`solve_linear_system!`](@ref).
+Diagnostic summary returned by `solve_linear_system!`.
 """
 struct LinearSolveResult
     converged::Bool

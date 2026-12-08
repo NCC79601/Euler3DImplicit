@@ -10,3 +10,5 @@ AGENTS.md
 notebooks/
 outputs/
 examples/*/output/
+docs/build/
+docs/Manifest.toml
