@@ -205,36 +205,69 @@ function solve_adjoints!(
                 rhs_mat[q, i] = dU_obj[q, i]
             end
 
+            logger !== nothing &&
+                log_adjoint_header!(logger, obj_name, obj_idx, length(obj_positions))
+            last_logged_iter = Ref(-1)
             ψ = zeros(Float64, 5, dmesh.n_local)
             lin_res = if isfinite(adj_cfg.ptc_cfl)
-                step_cb = adj_io === nothing ? nothing :
+                step_cb = (adj_io === nothing && logger === nothing) ? nothing :
                           (it, abs_r, rel_r, ptc_step, cfl_val) -> begin
-                    println(
-                        adj_io,
-                        @sprintf("%s,%d,%.12e,%.12e,%d,%.6e,%.4f",
-                            obj_name, it, abs_r, rel_r, ptc_step, cfl_val, time() - t0)
-                    )
-                    flush(adj_io)
+                    elapsed = time() - t0
+                    if adj_io !== nothing
+                        println(
+                            adj_io,
+                            @sprintf("%s,%d,%.12e,%.12e,%d,%.6e,%.4f",
+                                obj_name, it, abs_r, rel_r, ptc_step, cfl_val, elapsed)
+                        )
+                        flush(adj_io)
+                    end
+                    if logger !== nothing
+                        log_adjoint_iter!(
+                            logger, it, abs_r, rel_r, elapsed;
+                            ptc_step = ptc_step, cfl = cfl_val
+                        )
+                        last_logged_iter[] = it
+                    end
                 end
-                _solve_adjoint_ptc!(
+                res_ptc = _solve_adjoint_ptc!(
                     view(ψ, :, 1:n_owned), op_steady, rhs_mat, U, disc, ws,
                     M1, M1_T, ilu_T, Δτ, adj_cfg, gmres_ws, comm;
                     on_step = step_cb
                 )
+                logger !== nothing && log_adjoint_footer!(logger)
+                res_ptc
             else
-                iter_cb = adj_io === nothing ? nothing :
+                iter_cb = (adj_io === nothing && logger === nothing) ? nothing :
                           (it, abs_r, rel_r) -> begin
-                    println(
-                        adj_io,
-                        @sprintf("%s,%d,%.12e,%.12e,%d,%.6e,%.4f",
-                            obj_name, it, abs_r, rel_r, 0, Inf, time() - t0)
-                    )
-                    flush(adj_io)
+                    elapsed = time() - t0
+                    if adj_io !== nothing
+                        println(
+                            adj_io,
+                            @sprintf("%s,%d,%.12e,%.12e,%d,%.6e,%.4f",
+                                obj_name, it, abs_r, rel_r, 0, Inf, elapsed)
+                        )
+                        flush(adj_io)
+                    end
+                    if logger !== nothing &&
+                       (it == 0 || mod(it, 20) == 0 || rel_r <= adj_cfg.tolerance)
+                        log_adjoint_iter!(logger, it, abs_r, rel_r, elapsed)
+                        last_logged_iter[] = it
+                    end
                 end
-                _solve_adjoint_gmres!(
+                res_gmres = _solve_adjoint_gmres!(
                     view(ψ, :, 1:n_owned), op_steady, rhs_mat, adj_cfg, gmres_ws;
                     on_iter = iter_cb
                 )
+                if logger !== nothing
+                    if last_logged_iter[] != res_gmres.n_iters
+                        log_adjoint_iter!(
+                            logger, res_gmres.n_iters, res_gmres.abs_residual,
+                            res_gmres.rel_residual, time() - t0
+                        )
+                    end
+                    log_adjoint_footer!(logger)
+                end
+                res_gmres
             end
             halo_exchange!(ψ, disc.halo_plan, comm)
 

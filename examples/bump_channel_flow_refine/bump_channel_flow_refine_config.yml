@@ -52,6 +52,7 @@ physics:
       backflow_temperature: 288.15
       # pressure_mode: uniform
       pressure_mode: average
+      profile_blend: 0.3
   - name: wall
     type: slip_wall
     patch_name: ["FlowDomain.Wall", "FlowDomain.Wall_bump"]
@@ -165,8 +166,8 @@ solver:
       value: 1e-10
     max_iterations: 2000
   adjoint:
-    restart: 100
-    max_iterations: 500
+    restart: 200
+    max_iterations: 1000
     tolerance: 1e-10
     export_vtk: true
     sensitivity_file: adjoint_sensitivities

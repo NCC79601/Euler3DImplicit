@@ -132,6 +132,7 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
                     e0, e1, e2]
             )
             Euler3DImplicit.finalize_logger!(logger, res)
+            close_logger!(logger)
 
             @test isfile(out_cfg.log_file)
             @test isfile(out_cfg.history_file)
@@ -182,6 +183,7 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
                 :diverged, "Relative residual exceeded divergence threshold"
             )
             Euler3DImplicit.finalize_logger!(logger_div, res_div)
+            close_logger!(logger_div)
             log_div_txt = read(out_div.log_file, String)
             @test occursin("Failed (DIVERGED)", log_div_txt)
             @test occursin("[Warn] Solver DIVERGED", log_div_txt)

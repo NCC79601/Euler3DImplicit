@@ -75,9 +75,9 @@ function _make_adjoint_test_config(
         String(out_dir),
         "bump_adjoint",
         false,
-        base_cfg.output.log_file,
-        base_cfg.output.history_file,
-        base_cfg.output.monitor_file,
+        joinpath(String(out_dir), "solver.log"),
+        joinpath(String(out_dir), "residuals.csv"),
+        joinpath(String(out_dir), "monitors.csv"),
         base_cfg.output.print_interval,
         base_cfg.output.monitor_interval,
         base_cfg.output.header_interval,
@@ -286,6 +286,13 @@ end
             csv_lines = readlines(csv_path)
             @test csv_lines[1] == "objective,parameter,value,unit"
             @test length(csv_lines) == 1 + 3 * 3
+
+            log_path = joinpath(tmpdir, "main", "solver.log")
+            @test isfile(log_path)
+            log_txt = read(log_path, String)
+            @test occursin("Adjoint [1/3]: total_pressure_ratio", log_txt)
+            @test occursin("Adjoint[total_pressure_ratio]:", log_txt)
+            @test occursin("Adjoint[bump_drag]:", log_txt)
         end
 
         @testset "Central Finite-Difference Check wrt outlet.static_pressure" begin

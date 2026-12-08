@@ -246,6 +246,46 @@ function _print_table_header!(logger::ResidualLogger)
     return nothing
 end
 
+const _ADJ_TABLE_HEADER = " GMRES |     ||r||_2    |   Rel ||r||  |  PTC |     CFL    |  Time(s)"
+const _ADJ_TABLE_SEP = repeat("-", length(_ADJ_TABLE_HEADER) + 1)
+
+function log_adjoint_header!(
+        logger::ResidualLogger,
+        obj_name::AbstractString,
+        obj_idx::Int,
+        n_objs::Int
+)
+    logger.is_root || return nothing
+    _emit_line(logger, _ADJ_TABLE_SEP)
+    _emit_line(logger, "Adjoint [$(obj_idx)/$(n_objs)]: $(obj_name)")
+    _emit_line(logger, _ADJ_TABLE_HEADER)
+    _emit_line(logger, _ADJ_TABLE_SEP)
+    return nothing
+end
+
+function log_adjoint_iter!(
+        logger::ResidualLogger,
+        iter::Int,
+        abs_res::Float64,
+        rel_res::Float64,
+        wall_s::Float64;
+        ptc_step::Int = 0,
+        cfl::Float64 = Inf
+)
+    logger.is_root || return nothing
+    cfl_str = isfinite(cfl) ? @sprintf("%10.3e", cfl) : "       Inf"
+    msg = @sprintf("%6d | %13.6e | %12.6e | %4d | %s | %8.2f",
+        iter, abs_res, rel_res, ptc_step, cfl_str, wall_s)
+    _emit_line(logger, msg)
+    return nothing
+end
+
+function log_adjoint_footer!(logger::ResidualLogger)
+    logger.is_root || return nothing
+    _emit_line(logger, _ADJ_TABLE_SEP)
+    return nothing
+end
+
 function _write_run_meta(
         logger::ResidualLogger,
         status::String,
@@ -401,6 +441,18 @@ function finalize_logger!(logger::ResidualLogger, result::NonlinearSolveResult)
     if logger.out_cfg.terminal_plot && length(logger.history) >= 2
         _emit_line(logger, "\n" * render_braille_residual_plot(logger.history))
     end
+    # Keep `log_io` open so downstream VTK and adjoint stages append to `solver.log`.
+    logger.csv_io !== nothing && close(logger.csv_io)
+    logger.csv_io = nothing
+    return nothing
+end
+
+"""
+    close_logger!(logger::ResidualLogger)
+
+Flush and close all remaining file streams (`log_io`, `csv_io`) held by `logger`.
+"""
+function close_logger!(logger::ResidualLogger)
     logger.log_io !== nothing && close(logger.log_io)
     logger.csv_io !== nothing && close(logger.csv_io)
     logger.log_io = nothing

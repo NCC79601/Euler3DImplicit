@@ -83,7 +83,14 @@ function main()
     mpi_cmd = MPI.mpiexec()
     julia_exe = Base.julia_cmd()
     script_path = @__FILE__
-    worker_args = String["--project=$proj_dir", script_path, "--mpi-worker", opts.cfg_path]
+    color_flag = Base.have_color ? "--color=yes" : "--color=no"
+    worker_args = String[
+        "--project=$proj_dir",
+        color_flag,
+        script_path,
+        "--mpi-worker",
+        opts.cfg_path
+    ]
     if opts.output_dir !== nothing
         push!(worker_args, "--output-dir", opts.output_dir)
     end
