@@ -15,7 +15,9 @@ function _make_adjoint_test_config(
         steady_tol::Float64 = 1.0e-10,
         export_vtk::Bool = true,
         include_ks::Bool = true,
-        terminal_plot::Bool = false
+        terminal_plot::Bool = false,
+        first_order_startup::Bool = true,
+        cfl_init::Union{Nothing, Float64} = nothing
 )::SimulationConfig
     base_cfg = load_config(
         joinpath(
@@ -50,12 +52,24 @@ function _make_adjoint_test_config(
     )
 
     nl = base_cfg.solver.nonlinear_solver
+    ptc_use = cfl_init === nothing ? nl.ptc :
+              SwitchedEvolutionRelaxationConfig(
+        cfl_init, nl.ptc.cfl_min, nl.ptc.cfl_max, nl.ptc.β,
+        nl.ptc.shrink_on_failure, nl.ptc.max_growth_factor
+    )
+    startup_use = FirstOrderStartupConfig(
+        first_order_startup && nl.first_order_startup.enabled,
+        nl.first_order_startup.max_iterations,
+        nl.first_order_startup.residual_threshold,
+        nl.first_order_startup.cfl_max,
+        nl.first_order_startup.cfl_after_switch
+    )
     nl_new = NonlinearSolverConfig(
-        nl.ptc,
+        ptc_use,
         nl.line_search,
         nl.preconditioner_lagging,
         nl.limiter_freezing,
-        nl.first_order_startup,
+        startup_use,
         ConstRelativeResidualDrop(steady_tol),
         nl.max_iterations
     )
@@ -332,20 +346,42 @@ end
         end
 
         @testset "Central Finite-Difference Check wrt outlet.static_pressure" begin
-            dp = 200.0
+            # Warm-start from converged U with a small step so 1-ring min/max limiters stay on
+            # the smooth local branch while cutting FD runtime from ~500 iterations to ~5.
+            dp = 1.0
             cfg_p = _make_adjoint_test_config(
-                joinpath(tmpdir, "fdp"); p_out = 80.0e3 + dp, steady_tol = 1.0e-12,
-                export_vtk = false, include_ks = false
+                joinpath(tmpdir, "fdp");
+                p_out = 80.0e3 + dp,
+                steady_tol = 1.0e-9,
+                export_vtk = false,
+                include_ks = false,
+                first_order_startup = false,
+                cfl_init = 1.0e5
             )
             cfg_m = _make_adjoint_test_config(
-                joinpath(tmpdir, "fdm"); p_out = 80.0e3 - dp, steady_tol = 1.0e-12,
-                export_vtk = false, include_ks = false
+                joinpath(tmpdir, "fdm");
+                p_out = 80.0e3 - dp,
+                steady_tol = 1.0e-9,
+                export_vtk = false,
+                include_ks = false,
+                first_order_startup = false,
+                cfl_init = 1.0e5
             )
-            simp = solve(cfg_p, MPI.COMM_NULL; print_stdout = false)
-            simm = solve(cfg_m, MPI.COMM_NULL; print_stdout = false)
-            @test simp.result.converged && simm.result.converged
-            vp = latest_monitor_values(simp.monitors)
-            vm = latest_monitor_values(simm.monitors)
+            disc_p = build_spatial_discretization(dmesh, cfg_p, MPI.COMM_NULL)
+            disc_m = build_spatial_discretization(dmesh, cfg_m, MPI.COMM_NULL)
+            Up = copy(U)
+            Um = copy(U)
+            wsp = ResidualWorkspace(dmesh)
+            wsm = ResidualWorkspace(dmesh)
+            mon_p = MonitorManager(dmesh, disc_p, cfg_p, MPI.COMM_NULL)
+            mon_m = MonitorManager(dmesh, disc_m, cfg_m, MPI.COMM_NULL)
+            rp = solve_steady!(
+                Up, disc_p, wsp, cfg_p, MPI.COMM_NULL; monitor_manager = mon_p)
+            rm = solve_steady!(
+                Um, disc_m, wsm, cfg_m, MPI.COMM_NULL; monitor_manager = mon_m)
+            @test rp.converged && rm.converged
+            vp = latest_monitor_values(mon_p)
+            vm = latest_monitor_values(mon_m)
             for nm in ("total_pressure_ratio", "bump_drag")
                 a_res = only([r for r in sim.adjoint if r.name == nm])
                 fd_pout = (vp[nm] - vm[nm]) / (2 * dp)
