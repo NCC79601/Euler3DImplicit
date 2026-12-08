@@ -1,9 +1,11 @@
 using Test
 using Euler3DImplicit
-using Euler3DImplicit: MPI, dot, norm, YAML, build_block_csr_pattern,
-                       assemble_jacobian_1st!, JFNKLinearOperator, compute_jvp!,
-                       BlockILU0Preconditioner, factorize!, _prepare_adjoint_diff_buffers,
-                       latest_monitor_values
+using Euler3DImplicit: AdjointLinearOperator, BlockILU0Preconditioner,
+                       GeometryDiffTopology, JFNKLinearOperator, MPI,
+                       _build_adjoint_diff_workspace, assemble_jacobian_1st!,
+                       build_block_csr_pattern, compute_jvp!, compute_vjp!, dot,
+                       factorize!, latest_monitor_values, norm, parse_monitors,
+                       recompute_geometry_and_wlsq!, transpose_block_csr, YAML
 
 function _make_adjoint_test_config(
         out_dir::AbstractString;
@@ -12,7 +14,10 @@ function _make_adjoint_test_config(
         ptc_cfl::Float64 = Inf,
         steady_tol::Float64 = 1.0e-10,
         export_vtk::Bool = true,
-        include_ks::Bool = true
+        include_ks::Bool = true,
+        terminal_plot::Bool = false,
+        first_order_startup::Bool = true,
+        cfl_init::Union{Nothing, Float64} = nothing
 )::SimulationConfig
     base_cfg = load_config(
         joinpath(
@@ -47,12 +52,24 @@ function _make_adjoint_test_config(
     )
 
     nl = base_cfg.solver.nonlinear_solver
+    ptc_use = cfl_init === nothing ? nl.ptc :
+              SwitchedEvolutionRelaxationConfig(
+        cfl_init, nl.ptc.cfl_min, nl.ptc.cfl_max, nl.ptc.β,
+        nl.ptc.shrink_on_failure, nl.ptc.max_growth_factor
+    )
+    startup_use = FirstOrderStartupConfig(
+        first_order_startup && nl.first_order_startup.enabled,
+        nl.first_order_startup.max_iterations,
+        nl.first_order_startup.residual_threshold,
+        nl.first_order_startup.cfl_max,
+        nl.first_order_startup.cfl_after_switch
+    )
     nl_new = NonlinearSolverConfig(
-        nl.ptc,
+        ptc_use,
         nl.line_search,
         nl.preconditioner_lagging,
         nl.limiter_freezing,
-        nl.first_order_startup,
+        startup_use,
         ConstRelativeResidualDrop(steady_tol),
         nl.max_iterations
     )
@@ -62,7 +79,7 @@ function _make_adjoint_test_config(
         1.0e-10,
         export_vtk,
         "",
-        "adjoint_sensitivities",
+        "adjoint_derivatives",
         ptc_cfl
     )
     solver_new = SolverConfig(
@@ -76,12 +93,12 @@ function _make_adjoint_test_config(
         "bump_adjoint",
         false,
         joinpath(String(out_dir), "solver.log"),
-        joinpath(String(out_dir), "residuals.csv"),
-        joinpath(String(out_dir), "monitors.csv"),
+        joinpath(String(out_dir), "solver_history.csv"),
+        joinpath(String(out_dir), "monitor_history.csv"),
         base_cfg.output.print_interval,
         base_cfg.output.monitor_interval,
         base_cfg.output.header_interval,
-        false
+        terminal_plot
     )
 
     mon_dicts = Any[
@@ -140,8 +157,10 @@ end
 
 @testset "Discrete Adjoint: Geometry, Transpose, VJP, Forward-AD & FD" begin
     mktempdir() do tmpdir
-        cfg_main = _make_adjoint_test_config(joinpath(tmpdir, "main"); steady_tol = 1.0e-12)
-        sim = run_simulation(cfg_main, MPI.COMM_NULL; print_stdout = false)
+        cfg_main = _make_adjoint_test_config(
+            joinpath(tmpdir, "main"); steady_tol = 1.0e-12, terminal_plot = true
+        )
+        sim = solve(cfg_main, MPI.COMM_NULL; print_stdout = false)
         dmesh = sim.dmesh
         disc = sim.disc
         U = sim.U
@@ -151,32 +170,33 @@ end
         @test length(sim.adjoint) == 3
 
         @testset "GeometryDiffTopology & recompute_geometry_and_wlsq! Exactness" begin
-            bufs = _prepare_adjoint_diff_buffers(
-                dmesh, disc, sim.monitors.resolved, cfg_main
+            diff_ws = _build_adjoint_diff_workspace(
+                dmesh, disc, sim.monitors.resolved, length(sim.monitors.resolved), cfg_main
             )
+            act = diff_ws.act
             recompute_geometry_and_wlsq!(
-                bufs.geom_work,
-                bufs.bc_pdatas,
-                bufs.mon_pdatas,
-                bufs.wlsq_coeffs,
+                act.geom_nd,
+                act.bc_pdatas,
+                act.mon_pdatas,
+                act.wlsq_coeffs,
                 copy(dmesh.raw_mesh.coords),
-                bufs.diff_topo,
+                diff_ws.ctx.diff_topo,
                 disc.wlsq,
                 cfg_main.physics.gradient,
                 disc.ref,
-                bufs.q_buf,
-                bufs.w_buf
+                act.q_buf,
+                act.w_buf
             )
-            @test maximum(abs, bufs.geom_work.coords .- disc.geom.coords) == 0.0
-            @test maximum(abs, bufs.geom_work.volumes .- disc.geom.volumes) < 1.0e-14
-            @test maximum(abs, bufs.geom_work.edge_normals .- disc.geom.edge_normals) <
+            @test maximum(abs, act.geom_nd.coords .- disc.geom.coords) == 0.0
+            @test maximum(abs, act.geom_nd.volumes .- disc.geom.volumes) < 1.0e-14
+            @test maximum(abs, act.geom_nd.edge_normals .- disc.geom.edge_normals) <
                   1.0e-14
-            @test maximum(abs, bufs.wlsq_coeffs .- disc.wlsq.coeffs) < 1.0e-12
+            @test maximum(abs, act.wlsq_coeffs .- disc.wlsq.coeffs) < 1.0e-14
             for (k, pair) in enumerate(disc.bcs)
                 @test maximum(
-                    abs, bufs.bc_pdatas[k].owned_normals .- pair[1].owned_normals
+                    abs, act.bc_pdatas[k].owned_normals .- pair[1].owned_normals
                 ) < 1.0e-14
-                @test maximum(abs, bufs.bc_pdatas[k].face_areas .- pair[1].face_areas) <
+                @test maximum(abs, act.bc_pdatas[k].face_areas .- pair[1].face_areas) <
                       1.0e-14
             end
         end
@@ -233,7 +253,7 @@ end
                 )
                 @test fwd.linear_converged
                 adj_dir = dot(adj_res.dJ_dX[:, 1:n_owned], dX_dir[:, 1:n_owned]) +
-                          dot([s[2] for s in adj_res.bc_sensitivities], dα_bc_dir)
+                          dot([s[2] for s in adj_res.bc_derivatives], dα_bc_dir)
                 @test abs(adj_dir - fwd.dJ_total) / max(abs(fwd.dJ_total), 1.0e-30) < 1.0e-6
             end
 
@@ -252,15 +272,31 @@ end
                       max(norm(a_inf.dJ_dX[:, 1:n_owned]), 1.0e-30) < 1.0e-8
             end
 
-            # Verify VTK, YAML, CSV, and live adjoint convergence history artifacts
+            # Verify VTK, YAML, CSV, metadata, and live adjoint convergence history artifacts
             vtu_path = joinpath(tmpdir, "main", "adjoint_bump_adjoint.vtu")
-            yml_path = joinpath(tmpdir, "main", "adjoint_sensitivities.yml")
-            csv_path = joinpath(tmpdir, "main", "adjoint_sensitivities.csv")
+            yml_path = joinpath(tmpdir, "main", "adjoint_derivatives.yml")
+            csv_path = joinpath(tmpdir, "main", "adjoint_derivatives.csv")
             hist_path = joinpath(tmpdir, "main", "adjoint_history.csv")
             ptc_hist_path = joinpath(tmpdir, "ptc", "adjoint_history.csv")
+            adj_meta_path = joinpath(tmpdir, "main", "adjoint_meta.yml")
+            solver_meta_path = joinpath(tmpdir, "main", "solver_meta.yml")
+            mon_yml_path = joinpath(tmpdir, "main", "monitors.yml")
             @test isfile(vtu_path) && filesize(vtu_path) > 0
             @test isfile(yml_path) && isfile(csv_path)
             @test isfile(hist_path) && isfile(ptc_hist_path)
+            @test isfile(adj_meta_path) && isfile(solver_meta_path) && isfile(mon_yml_path)
+
+            adj_meta = YAML.load_file(adj_meta_path)
+            @test adj_meta["status"] == "CONVERGED"
+            @test adj_meta["n_objectives"] == 3 && adj_meta["n_converged"] == 3
+            @test haskey(adj_meta["objectives"], "bump_drag")
+            @test adj_meta["objectives"]["bump_drag"]["converged"] === true
+
+            mon_meta = YAML.load_file(mon_yml_path)
+            @test mon_meta["status"] == "CONVERGED"
+            @test mon_meta["monitors"]["bump_drag"]["unit"] == "N"
+            @test mon_meta["monitors"]["total_pressure_ratio"]["unit"] == "-"
+            @test mon_meta["monitors"]["inlet_p0"]["output"] === false
 
             hist_lines = readlines(hist_path)
             @test hist_lines[1] ==
@@ -279,7 +315,7 @@ end
                 @test haskey(parsed["objectives"], nm)
                 @test parsed["objectives"][nm]["converged"] === true
                 @test haskey(
-                    parsed["objectives"][nm]["bc_sensitivities"],
+                    parsed["objectives"][nm]["bc_derivatives"],
                     "outlet.static_pressure"
                 )
             end
@@ -288,34 +324,70 @@ end
             @test length(csv_lines) == 1 + 3 * 3
 
             log_path = joinpath(tmpdir, "main", "solver.log")
-            @test isfile(log_path)
+            adj_log_path = joinpath(tmpdir, "main", "adjoint_solver.log")
+            @test isfile(log_path) && isfile(adj_log_path)
             log_txt = read(log_path, String)
-            @test occursin("Adjoint [1/3]: total_pressure_ratio", log_txt)
-            @test occursin("Adjoint[total_pressure_ratio]:", log_txt)
-            @test occursin("Adjoint[bump_drag]:", log_txt)
+            adj_log_txt = read(adj_log_path, String)
+            @test occursin("adjoint_solver.log", log_txt)
+            @test occursin("Discrete adjoint solve finished: 3/3 converged", log_txt)
+            @test !occursin("Adjoint [1/3]: total_pressure_ratio", log_txt)
+            @test !occursin("Adjoint Convergence [total_pressure_ratio]:", log_txt)
+            @test occursin("Adjoint [1/3]: total_pressure_ratio", adj_log_txt)
+            @test occursin("Adjoint[total_pressure_ratio]:", adj_log_txt)
+            @test occursin("Adjoint[bump_drag]:", adj_log_txt)
+            @test occursin("Adjoint Convergence [total_pressure_ratio]:", adj_log_txt)
+            @test occursin("Adjoint Convergence [bump_drag]:", adj_log_txt)
+            @test occursin("Exported adjoint derivatives", adj_log_txt)
+            adj_lines = split(adj_log_txt, '\n')
+            hdr_pos = findfirst(l -> occursin("GMRES |", l), adj_lines)
+            @test hdr_pos !== nothing
+            @test findall(" | ", adj_lines[hdr_pos]) ==
+                  findall(" | ", adj_lines[hdr_pos + 2])
         end
 
         @testset "Central Finite-Difference Check wrt outlet.static_pressure" begin
-            dp = 200.0
+            # Warm-start from converged U with a small step so 1-ring min/max limiters stay on
+            # the smooth local branch while cutting FD runtime from ~500 iterations to ~5.
+            dp = 1.0
             cfg_p = _make_adjoint_test_config(
-                joinpath(tmpdir, "fdp"); p_out = 80.0e3 + dp, steady_tol = 1.0e-12,
-                export_vtk = false, include_ks = false
+                joinpath(tmpdir, "fdp");
+                p_out = 80.0e3 + dp,
+                steady_tol = 1.0e-9,
+                export_vtk = false,
+                include_ks = false,
+                first_order_startup = false,
+                cfl_init = 1.0e5
             )
             cfg_m = _make_adjoint_test_config(
-                joinpath(tmpdir, "fdm"); p_out = 80.0e3 - dp, steady_tol = 1.0e-12,
-                export_vtk = false, include_ks = false
+                joinpath(tmpdir, "fdm");
+                p_out = 80.0e3 - dp,
+                steady_tol = 1.0e-9,
+                export_vtk = false,
+                include_ks = false,
+                first_order_startup = false,
+                cfl_init = 1.0e5
             )
-            simp = run_simulation(cfg_p, MPI.COMM_NULL; print_stdout = false)
-            simm = run_simulation(cfg_m, MPI.COMM_NULL; print_stdout = false)
-            @test simp.result.converged && simm.result.converged
-            vp = latest_monitor_values(simp.monitors)
-            vm = latest_monitor_values(simm.monitors)
+            disc_p = build_spatial_discretization(dmesh, cfg_p, MPI.COMM_NULL)
+            disc_m = build_spatial_discretization(dmesh, cfg_m, MPI.COMM_NULL)
+            Up = copy(U)
+            Um = copy(U)
+            wsp = ResidualWorkspace(dmesh)
+            wsm = ResidualWorkspace(dmesh)
+            mon_p = MonitorManager(dmesh, disc_p, cfg_p, MPI.COMM_NULL)
+            mon_m = MonitorManager(dmesh, disc_m, cfg_m, MPI.COMM_NULL)
+            rp = solve_steady!(
+                Up, disc_p, wsp, cfg_p, MPI.COMM_NULL; monitor_manager = mon_p)
+            rm = solve_steady!(
+                Um, disc_m, wsm, cfg_m, MPI.COMM_NULL; monitor_manager = mon_m)
+            @test rp.converged && rm.converged
+            vp = latest_monitor_values(mon_p)
+            vm = latest_monitor_values(mon_m)
             for nm in ("total_pressure_ratio", "bump_drag")
                 a_res = only([r for r in sim.adjoint if r.name == nm])
                 fd_pout = (vp[nm] - vm[nm]) / (2 * dp)
                 adj_pout = only(
                     [v
-                     for (key, v, _) in a_res.bc_sensitivities
+                     for (key, v, _) in a_res.bc_derivatives
                      if
                      key == "outlet.static_pressure"]
                 )
@@ -331,7 +403,7 @@ end
                 export_vtk = false,
                 include_ks = false
             )
-            sim_avg = run_simulation(cfg_avg, MPI.COMM_NULL; print_stdout = false)
+            sim_avg = solve(cfg_avg, MPI.COMM_NULL; print_stdout = false)
             @test sim_avg.result.converged
             ws_avg = ResidualWorkspace(sim_avg.dmesh)
             dX_dir = zeros(Float64, 3, sim_avg.dmesh.n_local)
@@ -348,7 +420,7 @@ end
                 )
                 adj_dir = dot(a_res.dJ_dX[:, 1:(sim_avg.disc.n_owned)],
                     dX_dir[:, 1:(sim_avg.disc.n_owned)]) +
-                          dot([s[2] for s in a_res.bc_sensitivities], dα_bc_dir)
+                          dot([s[2] for s in a_res.bc_derivatives], dα_bc_dir)
                 @test abs(adj_dir - fwd.dJ_total) / max(abs(fwd.dJ_total), 1.0e-30) < 1.0e-6
             end
         end

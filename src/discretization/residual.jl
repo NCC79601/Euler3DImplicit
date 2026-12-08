@@ -26,6 +26,15 @@ end
 
 ResidualWorkspace(dmesh::DistributedMesh{T}) where {T} = ResidualWorkspace{T}(dmesh.n_local)
 
+@inline function _zero_workspace!(ws::ResidualWorkspace{T}) where {T}
+    fill!(ws.W, zero(T))
+    fill!(ws.∇W, zero(T))
+    fill!(ws.W_min, zero(T))
+    fill!(ws.W_max, zero(T))
+    fill!(ws.Ψ, zero(T))
+    return nothing
+end
+
 """
     SpatialDiscretization{T, FL, L, BCs}
 
@@ -210,7 +219,7 @@ function _accumulate_edges_1st!(
         i = topo.edge_i[e]
         j = topo.edge_j[e]
         S = SVector{3, T}(edge_normals[1, e], edge_normals[2, e], edge_normals[3, e])
-        f = compute_flux(flux, _node_W(W, i), _node_W(W, j), S, gas)
+        f = compute_flux(flux, _load_state(W, i), _load_state(W, j), S, gas)
         i <= n_owned && _add_flux!(R, i, f)
         j <= n_owned && _sub_flux!(R, j, f)
     end
@@ -385,4 +394,25 @@ function compute_residual!(
         )
     end
     error("Unsupported accuracy_order $(order).")
+end
+
+function _residual_kernel!(
+        R::AbstractMatrix{T},
+        U::AbstractMatrix{T},
+        disc::SpatialDiscretization{T},
+        ws::ResidualWorkspace{T},
+        comm::MPI.Comm,
+        order::Int,
+        exchange_halo::Bool,
+        freeze_limiter::Bool
+) where {T}
+    if order == 1
+        compute_residual_1st!(R, U, disc, ws, comm; exchange_halo = exchange_halo)
+    else
+        compute_residual_2nd!(
+            R, U, disc, ws, comm; exchange_halo = exchange_halo,
+            freeze_limiter = freeze_limiter
+        )
+    end
+    return nothing
 end

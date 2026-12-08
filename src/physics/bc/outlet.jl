@@ -43,12 +43,33 @@ function _outlet_mean_pressure(
         p_area_loc += W[5, i] * area
         area_loc += area
     end
-    if comm != MPI.COMM_NULL
-        p_area_glob = MPI.Allreduce(p_area_loc, +, comm)
-        area_glob = MPI.Allreduce(area_loc, +, comm)
-        return area_glob > zero(T) ? p_area_glob / area_glob : zero(T)
+    p_area_glob = _mpi_sum(p_area_loc, comm)
+    area_glob = _mpi_sum(area_loc, comm)
+    return area_glob > zero(T) ? p_area_glob / area_glob : zero(T)
+end
+
+function _outlet_mean_pressure_from_U(
+        U::AbstractMatrix{T},
+        pdata::BoundaryPatchData{T},
+        gas::GasProperties,
+        comm::MPI.Comm
+)::T where {T}
+    p_area_loc = zero(T)
+    area_loc = zero(T)
+    @inbounds for k in eachindex(pdata.owned_nodes)
+        i = pdata.owned_nodes[k]
+        area = hypot(
+            pdata.owned_normals[1, k],
+            pdata.owned_normals[2, k],
+            pdata.owned_normals[3, k]
+        )
+        p_i = pressure(_load_state(U, i), gas)
+        p_area_loc += p_i * area
+        area_loc += area
     end
-    return area_loc > zero(T) ? p_area_loc / area_loc : zero(T)
+    p_area_glob = _mpi_sum(p_area_loc, comm)
+    area_glob = _mpi_sum(area_loc, comm)
+    return area_glob > zero(T) ? p_area_glob / area_glob : zero(T)
 end
 
 @inline function _outlet_boundary_state(
@@ -121,10 +142,27 @@ function _apply_bc!(
         area = norm(S)
         area <= zero(T) && continue
         n = S / area
-        Wi = _node_W(W, i)
+        Wi = _load_state(W, i)
         p_t = _outlet_target_pressure(Wi[5], p_mean, p_target_base, is_avg, blend)
         Wb = _outlet_boundary_state(Wi, n, p_t, p_target_base, T_back, gas)
         _add_flux!(R, i, compute_flux(flux, Wi, Wb, S, gas))
     end
     return nothing
+end
+
+@inline function _bc_discrete_mass_flux(
+        Wi::SVector{5, T},
+        S_nd::SVector{3, T},
+        n::SVector{3, T},
+        bc::OutletBC,
+        flux::AbstractFlux,
+        gas::GasProperties,
+        p_mean::T
+)::T where {T}
+    p_base = T(bc.static_pressure)
+    p_t = _outlet_target_pressure(
+        Wi[5], p_mean, p_base, bc.pressure_mode == "average", T(bc.profile_blend)
+    )
+    Wb = _outlet_boundary_state(Wi, n, p_t, p_base, T(bc.backflow_temperature), gas)
+    return compute_flux(flux, Wi, Wb, S_nd, gas)[1]
 end

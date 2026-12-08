@@ -1,4 +1,7 @@
 using Test
+using Euler3DImplicit: build_local_distributed_mesh, compute_gcl_residuals,
+                       compute_median_dual, extract_partition_submeshes,
+                       match_periodic_interfaces, n_edges, partition_mesh
 
 @testset "Metis Partitioning, 1-Ring Halo & RCMK" begin
     cfg_path = joinpath(

@@ -1,5 +1,7 @@
 using Test
-using Euler3DImplicit: SVector, cross, dot
+using Euler3DImplicit: CGNS_TETRA_4, CGNS_TRI_3, SVector, cell_vertices,
+                       compute_gcl_residuals, compute_median_dual, cross, dot,
+                       match_periodic_interfaces, n_edges, node_coord
 
 @testset "Median-Dual Geometry & GCL" begin
     @testset "Single Unit Tetrahedron Analytic Verification" begin

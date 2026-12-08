@@ -1,5 +1,6 @@
 using Test
-using Euler3DImplicit: cross, dot
+using Euler3DImplicit: CGNS_TETRA_4, cell_vertices, cross, dot, n_cells, n_faces, n_nodes,
+                       node_coord
 
 @inline function _tet_signed_volume(a, b, c, d)::Float64
     return dot(b - a, cross(c - a, d - a)) / 6.0

@@ -67,9 +67,22 @@ function _apply_bc!(
         area = norm(S)
         area <= zero(T) && continue
         n = S / area
-        Wi = _node_W(W, i)
+        Wi = _load_state(W, i)
         Wb = _inlet_boundary_state(Wi, n, bc, gas)
         _add_flux!(R, i, compute_flux(flux, Wi, Wb, S, gas))
     end
     return nothing
+end
+
+@inline function _bc_discrete_mass_flux(
+        Wi::SVector{5, T},
+        S_nd::SVector{3, T},
+        n::SVector{3, T},
+        bc::InletBC,
+        flux::AbstractFlux,
+        gas::GasProperties,
+        ::T
+)::T where {T}
+    Wb = _inlet_boundary_state(Wi, n, bc, gas)
+    return compute_flux(flux, Wi, Wb, S_nd, gas)[1]
 end

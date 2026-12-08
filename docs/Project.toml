@@ -1,0 +1,6 @@
+[deps]
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+Euler3DImplicit = "59467462-29a3-4180-ae03-e0debc8fd3bb"
+
+[sources]
+Euler3DImplicit = {path = ".."}

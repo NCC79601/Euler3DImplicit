@@ -134,3 +134,15 @@ function primitive_to_conservative!(
     end
     return U
 end
+
+@inline function _load_state(A::AbstractMatrix{T}, i::Int)::SVector{5, T} where {T}
+    @inbounds return SVector{5, T}(A[1, i], A[2, i], A[3, i], A[4, i], A[5, i])
+end
+
+@inline function _load_primitive(
+        U::AbstractMatrix{T},
+        i::Int,
+        gas::GasProperties
+)::SVector{5, T} where {T}
+    return conservative_to_primitive(_load_state(U, i), gas)
+end

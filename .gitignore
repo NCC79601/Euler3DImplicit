@@ -10,3 +10,8 @@ AGENTS.md
 notebooks/
 outputs/
 examples/*/output/
+docs/build/
+docs/Manifest.toml
+lcov.info
+coverage_summary.md
+

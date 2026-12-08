@@ -23,7 +23,7 @@ function _assemble_nodal_bc_jac!(
         area = norm(S)
         area <= zero(T) && continue
         n = S / area
-        Ui = _load_U(U, i)
+        Ui = _load_state(U, i)
         B = _cols_to_smat5(
             Enzyme.autodiff(
             Forward,

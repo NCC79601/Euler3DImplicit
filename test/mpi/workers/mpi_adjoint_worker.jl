@@ -1,6 +1,7 @@
 using Test
 using Euler3DImplicit
-using Euler3DImplicit: MPI, MPIVector, JFNKLinearOperator, compute_jvp!, dot, norm
+using Euler3DImplicit: AdjointLinearOperator, JFNKLinearOperator, MPI, MPIVector,
+                       compute_jvp!, compute_vjp!, dot, norm, parse_monitors
 
 function _make_mpi_adjoint_cfg(out_dir::AbstractString)
     base_cfg = load_config(
@@ -35,11 +36,21 @@ function _make_mpi_adjoint_cfg(out_dir::AbstractString)
         bcs,
         base_cfg.physics.initial_conditions
     )
-    adj_cfg = AdjointSolverConfig(100, 500, 1.0e-10, true, "", "adjoint_sensitivities", Inf)
+    nl = base_cfg.solver.nonlinear_solver
+    nl_new = NonlinearSolverConfig(
+        nl.ptc,
+        nl.line_search,
+        nl.preconditioner_lagging,
+        nl.limiter_freezing,
+        nl.first_order_startup,
+        ConstRelativeResidualDrop(1.0e-12),
+        nl.max_iterations
+    )
+    adj_cfg = AdjointSolverConfig(100, 500, 1.0e-10, true, "", "adjoint_derivatives", Inf)
     solver_new = SolverConfig(
         base_cfg.solver.parallel,
         base_cfg.solver.linear_solver,
-        base_cfg.solver.nonlinear_solver,
+        nl_new,
         adj_cfg
     )
     out_new = OutputConfig(
@@ -112,7 +123,7 @@ function run_adjoint_worker()
         tmp_dir = MPI.bcast(tmp_dir, 0, comm)
         cfg = _make_mpi_adjoint_cfg(tmp_dir)
 
-        sim = run_simulation(cfg, comm; print_stdout = false)
+        sim = solve(cfg, comm; print_stdout = false)
         @assert sim.result.converged "MPI primal failed to converge on rank $rank"
         @assert length(sim.adjoint) == 3
 
@@ -161,12 +172,16 @@ function run_adjoint_worker()
                 )
                 @assert isfile(part_vtu) && filesize(part_vtu) > 0
             end
-            @assert isfile(joinpath(tmp_dir, "adjoint_sensitivities.yml"))
-            @assert isfile(joinpath(tmp_dir, "adjoint_sensitivities.csv"))
+            @assert isfile(joinpath(tmp_dir, "adjoint_derivatives.yml"))
+            @assert isfile(joinpath(tmp_dir, "adjoint_derivatives.csv"))
             @assert isfile(joinpath(tmp_dir, "adjoint_history.csv"))
+            @assert isfile(joinpath(tmp_dir, "adjoint_solver.log"))
+            @assert isfile(joinpath(tmp_dir, "adjoint_meta.yml"))
+            @assert isfile(joinpath(tmp_dir, "solver_meta.yml"))
+            @assert isfile(joinpath(tmp_dir, "monitors.yml"))
 
             cfg_ser = _make_mpi_adjoint_cfg(joinpath(tmp_dir, "serial_ref"))
-            sim_ser = run_simulation(cfg_ser, MPI.COMM_NULL; print_stdout = false)
+            sim_ser = solve(cfg_ser, MPI.COMM_NULL; print_stdout = false)
             @assert sim_ser.result.converged
             @assert length(sim_ser.adjoint) == length(sim.adjoint)
 
@@ -185,7 +200,7 @@ function run_adjoint_worker()
                 @assert psi_err < 1.0e-8 "Objective $(r_mpi.name) psi MPI vs serial mismatch: $psi_err"
                 @assert dX_err < 1.0e-8 "Objective $(r_mpi.name) dJ_dX MPI vs serial mismatch: $dX_err"
 
-                for ((k_m, v_m, _), (k_s, v_s, _)) in zip(r_mpi.bc_sensitivities, r_ser.bc_sensitivities)
+                for ((k_m, v_m, _), (k_s, v_s, _)) in zip(r_mpi.bc_derivatives, r_ser.bc_derivatives)
                     @assert k_m == k_s
                     @assert isapprox(v_m, v_s; rtol = 1.0e-7, atol = 1.0e-11) "Objective $(r_mpi.name) BC[$k_m] MPI vs serial mismatch: mpi=$v_m, ser=$v_s"
                 end

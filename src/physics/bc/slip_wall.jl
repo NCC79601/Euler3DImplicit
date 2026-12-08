@@ -47,3 +47,15 @@ function _apply_bc!(
     end
     return nothing
 end
+
+@inline function _bc_discrete_mass_flux(
+        ::SVector{5, T},
+        ::SVector{3, T},
+        ::SVector{3, T},
+        ::SlipWallBC,
+        ::AbstractFlux,
+        ::GasProperties,
+        ::T
+)::T where {T}
+    return zero(T)
+end

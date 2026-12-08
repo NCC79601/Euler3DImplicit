@@ -1,6 +1,7 @@
 using Test
 using Euler3DImplicit
-using Euler3DImplicit: MPI, SVector, dot, norm
+using Euler3DImplicit: MPI, SVector, YAML, dot, evaluate_monitors, nondim_primitive, norm,
+                       parse_monitors, resolve_monitors, total_enthalpy
 
 @testset "Monitors: Field Quantities, Integrals, KS & Composite DAG" begin
     cfg_path = joinpath(
@@ -234,9 +235,9 @@ using Euler3DImplicit: MPI, SVector, dot, norm
         cfg = SimulationConfig(
             base_cfg.metadata, base_cfg.mesh, base_cfg.physics, sol_short, out_cfg, mons
         )
-        res = run_simulation(cfg, MPI.COMM_NULL; print_stdout = false)
+        res = solve(cfg, MPI.COMM_NULL; print_stdout = false)
         @test res.monitors !== nothing
-        mon_csv = joinpath(tmp, "monitors.csv")
+        mon_csv = joinpath(tmp, "monitor_history.csv")
         @test isfile(mon_csv)
         lines = readlines(mon_csv)
         # Iter 0, 2, and final iter 4 => header + 3 rows
@@ -247,5 +248,17 @@ using Euler3DImplicit: MPI, SVector, dot, norm
         @test haskey(latest, "bump_fz") &&
               latest["inlet_mdot"] ≈ abs(latest["inlet_mdot_raw"])
         @test isfinite(latest["outlet_p0"])
+
+        mon_yml = joinpath(tmp, "monitors.yml")
+        @test isfile(mon_yml)
+        parsed_mon = YAML.load_file(mon_yml)
+        @test parsed_mon["status"] == "STOPPED"
+        @test parsed_mon["iteration"] == res.result.n_iters
+        @test parsed_mon["monitors"]["inlet_mdot_raw"]["unit"] == "kg/s"
+        @test parsed_mon["monitors"]["inlet_mdot_raw"]["output"] === false
+        @test parsed_mon["monitors"]["inlet_mdot"]["unit"] == "kg/s"
+        @test parsed_mon["monitors"]["bump_fz"]["unit"] == "N"
+        @test parsed_mon["monitors"]["outlet_p0"]["unit"] == "Pa"
+        @test parsed_mon["monitors"]["bump_fz"]["value"] ≈ latest["bump_fz"]
     end
 end

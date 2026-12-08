@@ -1,6 +1,10 @@
 using Test
-using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_preconditioner,
-                       _smooth_rise_factor
+using Euler3DImplicit: MPI, SVector, YAML, _kelley_quadratic_step,
+                       _should_rebuild_preconditioner, _smooth_rise_factor,
+                       check_state_positivity, check_state_update, compute_eq_ref_scales,
+                       compute_residual_norms, initial_cfl, line_search!, query_memory_mib,
+                       render_braille_adjoint_plot, render_braille_residual_plot,
+                       shrink_cfl, update_cfl
 
 @testset "Nonlinear Solver: PTC, Globalization, Logger & Steady Solve" begin
     @testset "Switched Evolution Relaxation (SER) & Step-Size CFL Coupling" begin
@@ -93,7 +97,7 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
                 "test_case",
                 false,
                 joinpath(tmp, "solver.log"),
-                joinpath(tmp, "residuals.csv"),
+                joinpath(tmp, "solver_history.csv"),
                 1,
                 2,
                 true
@@ -101,7 +105,7 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
             test_cfg = SimulationConfig(
                 base_cfg.metadata, base_cfg.mesh, base_cfg.physics, base_cfg.solver, out_cfg
             )
-            logger = ResidualLogger(test_cfg, MPI.COMM_NULL; print_stdout = false)
+            logger = SolverLogger(test_cfg, MPI.COMM_NULL; print_stdout = false)
             Euler3DImplicit.log_header!(logger, 1, 100)
             eq0 = SVector(1.0, 0.5, 0.2, 0.1, 2.0)
             mem = query_memory_mib(MPI.COMM_NULL)
@@ -136,7 +140,7 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
 
             @test isfile(out_cfg.log_file)
             @test isfile(out_cfg.history_file)
-            @test isfile(joinpath(tmp, "run_meta.json"))
+            @test isfile(joinpath(tmp, "solver_meta.yml"))
             log_txt = read(out_cfg.log_file, String)
             # header_interval = 2 repeats streamlined table header with Step(s)
             @test count("Step(s)", log_txt) >= 2
@@ -147,10 +151,43 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
             @test length(csv_lines) == 4
             @test occursin("step_time_s", csv_lines[1])
             @test occursin("rss_total_mib", csv_lines[1])
-            meta_txt = read(joinpath(tmp, "run_meta.json"), String)
-            @test occursin("CONVERGED", meta_txt)
+            meta_parsed = YAML.load_file(joinpath(tmp, "solver_meta.yml"))
+            @test meta_parsed["status"] == "CONVERGED"
             braille = render_braille_residual_plot(res.history)
             @test occursin("Convergence Curve", braille)
+            adj_braille = render_braille_adjoint_plot(
+                "bump_drag", [0.0, 10.0, 20.0], [1.0, 1.0e-5, 1.0e-10]
+            )
+            @test occursin("Adjoint Convergence [bump_drag]:", adj_braille)
+            @test !isfile(joinpath(tmp, "adjoint_solver.log"))
+
+            logger_adj = SolverLogger(test_cfg, MPI.COMM_NULL; print_stdout = false)
+            Euler3DImplicit.log_info!(logger_adj, "Primal-stage exclusive message")
+            Euler3DImplicit.open_adjoint_log!(logger_adj)
+            Euler3DImplicit.log_adjoint_banner!(logger_adj, 1)
+            Euler3DImplicit.log_adjoint_header!(logger_adj, "bump_drag", 1, 1)
+            Euler3DImplicit.log_adjoint_iter!(
+                logger_adj, 20, 1.180698e+01, 8.110336e-01, 4.52)
+            Euler3DImplicit.log_adjoint_footer!(logger_adj)
+            Euler3DImplicit.log_adjoint_plot!(
+                logger_adj, "bump_drag", [0.0, 10.0, 20.0], [1.0, 1.0e-5, 1.0e-10]
+            )
+            Euler3DImplicit.close_adjoint_log!(logger_adj)
+            Euler3DImplicit.log_info!(logger_adj, "Post-adjoint summary pointer")
+            close_logger!(logger_adj)
+
+            solver_only_txt = read(joinpath(tmp, "solver.log"), String)
+            adj_only_txt = read(joinpath(tmp, "adjoint_solver.log"), String)
+            adj_only_lines = split(adj_only_txt, '\n')
+            @test length(Euler3DImplicit._ADJ_TABLE_SEP) ==
+                  length(Euler3DImplicit._ADJ_TABLE_HEADER)
+            @test occursin("Euler3DImplicit Discrete Adjoint", adj_only_lines[1])
+            @test findall(" | ", adj_only_lines[4]) == findall(" | ", adj_only_lines[6])
+            @test occursin("Adjoint Convergence [bump_drag]:", adj_only_txt)
+            @test occursin("Primal-stage exclusive message", solver_only_txt)
+            @test occursin("Post-adjoint summary pointer", solver_only_txt)
+            @test !occursin("Adjoint Convergence [bump_drag]:", solver_only_txt)
+            @test !occursin("Primal-stage exclusive message", adj_only_txt)
         end
 
         mktempdir() do tmp_div
@@ -159,7 +196,7 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
                 "div_case",
                 false,
                 joinpath(tmp_div, "solver.log"),
-                joinpath(tmp_div, "residuals.csv"),
+                joinpath(tmp_div, "solver_history.csv"),
                 1,
                 50,
                 false
@@ -167,7 +204,7 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
             cfg_div = SimulationConfig(
                 base_cfg.metadata, base_cfg.mesh, base_cfg.physics, base_cfg.solver, out_div
             )
-            logger_div = ResidualLogger(cfg_div, MPI.COMM_NULL; print_stdout = false)
+            logger_div = SolverLogger(cfg_div, MPI.COMM_NULL; print_stdout = false)
             Euler3DImplicit.log_header!(logger_div, 1, 100)
             eq0 = SVector(1.0, 0.5, 0.2, 0.1, 2.0)
             mem = query_memory_mib(MPI.COMM_NULL)
@@ -187,8 +224,8 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
             log_div_txt = read(out_div.log_file, String)
             @test occursin("Failed (DIVERGED)", log_div_txt)
             @test occursin("[Warn] Solver DIVERGED", log_div_txt)
-            meta_div_txt = read(joinpath(tmp_div, "run_meta.json"), String)
-            @test occursin("DIVERGED", meta_div_txt)
+            meta_div = YAML.load_file(joinpath(tmp_div, "solver_meta.yml"))
+            @test meta_div["status"] == "DIVERGED"
         end
     end
 
@@ -198,7 +235,7 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
         )
         cfg = load_config(cfg_path)
         mktempdir() do tmp
-            sim = run_simulation(cfg, MPI.COMM_NULL; print_stdout = false, output_dir = tmp)
+            sim = solve(cfg, MPI.COMM_NULL; print_stdout = false, output_dir = tmp)
             res = sim.result
             @test res.converged
             @test res.final_rel_R <= 1.0e-10
@@ -207,8 +244,8 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
             @test length(sim.vtk_files) == 1
             @test isfile(sim.vtk_files[1]) && filesize(sim.vtk_files[1]) > 0
             @test isfile(joinpath(tmp, "solver.log"))
-            @test isfile(joinpath(tmp, "residuals.csv"))
-            @test isfile(joinpath(tmp, "run_meta.json"))
+            @test isfile(joinpath(tmp, "solver_history.csv"))
+            @test isfile(joinpath(tmp, "solver_meta.yml"))
 
             bi = compute_boundary_integrals(sim.U, sim.disc)
             mdot_in = bi["inlet"].mass_flow

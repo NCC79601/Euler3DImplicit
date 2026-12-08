@@ -29,7 +29,22 @@ function _apply_bc!(
             pdata.owned_normals[2, k],
             pdata.owned_normals[3, k]
         )
-        _add_flux!(R, i, compute_flux(flux, _node_W(W, i), Wb, S, gas))
+        _add_flux!(R, i, compute_flux(flux, _load_state(W, i), Wb, S, gas))
     end
     return nothing
+end
+
+@inline function _bc_discrete_mass_flux(
+        Wi::SVector{5, T},
+        S_nd::SVector{3, T},
+        ::SVector{3, T},
+        bc::SupersonicInletBC,
+        flux::AbstractFlux,
+        gas::GasProperties,
+        ::T
+)::T where {T}
+    Wb = _freestream_primitive_state(
+        bc.mach, bc.pressure, bc.temperature, bc.direction, gas, T
+    )
+    return compute_flux(flux, Wi, Wb, S_nd, gas)[1]
 end

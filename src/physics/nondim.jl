@@ -207,3 +207,17 @@ function _initialize_flow!(
     end
     error("Initial condition type $(typeof(ic)) is not implemented yet.")
 end
+
+@inline function _derived_thermodynamics(W_dim::SVector{5, Float64}, ref::ReferenceScales)
+    ρ, u, v, w, p = W_dim[1], W_dim[2], W_dim[3], W_dim[4], W_dim[5]
+    Temp = p / (ρ * ref.R_dim)
+    γ = ref.γ
+    γm1 = γ - 1.0
+    a_snd = sqrt(γ * ref.R_dim * Temp)
+    mach = hypot(u, v, w) / a_snd
+    isen = 1.0 + 0.5 * γm1 * mach^2
+    p0 = p * isen^(γ / γm1)
+    T0 = Temp * isen
+    return (
+        ρ = ρ, u = u, v = v, w = w, p = p, T = Temp, a = a_snd, M = mach, p0 = p0, T0 = T0)
+end

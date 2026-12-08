@@ -1,5 +1,7 @@
 using Euler3DImplicit
-using Euler3DImplicit: MPI, SVector
+using Euler3DImplicit: MPI, SVector, build_local_distributed_mesh, evaluate_monitors,
+                       extract_partition_submeshes, match_periodic_interfaces,
+                       parse_monitors, partition_mesh, resolve_monitors
 
 function run_monitors_worker()
     MPI.Init()

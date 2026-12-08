@@ -1,20 +1,4 @@
 """
-    LineSearchResult
-
-Outcome returned by [`line_search!`](@ref), recording step acceptance, step size `α`,
-residual evaluations performed, final residual norm, per-equation norms, and whether a
-Kelley 3-point quadratic prediction step was proposed.
-"""
-struct LineSearchResult
-    accepted::Bool
-    α::Float64
-    n_evals::Int
-    norm_R::Float64
-    eq_norms::SVector{5, Float64}
-    used_quadratic::Bool
-end
-
-"""
     compute_residual_norms(
         R::AbstractMatrix{T},
         n_owned::Int,

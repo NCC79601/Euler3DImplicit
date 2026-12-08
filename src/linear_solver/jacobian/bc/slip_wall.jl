@@ -50,7 +50,7 @@ function _assemble_bc_jac!(
         for col_k in 1:3
             vb = verts[col_k]
             vb <= n_owned || continue
-            dp_b = _pressure_grad_U(_load_U(U, vb), gas)
+            dp_b = _pressure_grad_U(_load_state(U, vb), gas)
             for row_m in 1:3
                 va = verts[row_m]
                 va <= n_owned || continue

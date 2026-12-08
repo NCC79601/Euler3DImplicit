@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Test suite tier to execute (fast or full)"
+        required: true
+        default: "full"
+        type: choice
+        options:
+          - full
+          - fast
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  format:
+    name: Format Check (SciMLStyle)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.13'
+      - uses: julia-actions/cache@v2
+      - name: Check JuliaFormatter (SciMLStyle)
+        run: |
+          julia --project=test -e '
+            using Pkg
+            Pkg.instantiate()
+            using JuliaFormatter
+            ok = format(["src", "test", "scripts", "apps/dashboard"]; overwrite = false)
+            ok || error("Formatting check failed. Run JuliaFormatter with SciMLStyle.")
+          '
+
+  test-fast:
+    name: Fast Suite (QA & Serial Unit Tests)
+    needs: format
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' && inputs.suite == 'fast')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.13'
+      - uses: julia-actions/cache@v2
+      - name: Instantiate & Run Fast Suite
+        env:
+          E3DI_TEST_SUITE: fast
+          JULIA_NUM_THREADS: '1'
+        run: |
+          julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
+
+  test-full-mpi-coverage:
+    name: Full Suite (Serial + 4-Rank MPI + Coverage)
+    needs: format
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && inputs.suite == 'full')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.13'
+      - uses: julia-actions/cache@v2
+      - name: Instantiate & Run Full Suite with MPI Coverage
+        env:
+          E3DI_TEST_SUITE: full
+          JULIA_NUM_THREADS: '1'
+        run: |
+          julia --project=. -e 'using Pkg; Pkg.instantiate()'
+          julia --project=. scripts/coverage.jl --suite full --lcov lcov.info --summary-md coverage_summary.md --clean
+      - name: Append Coverage Summary to Job Summary
+        if: always()
+        run: |
+          if [ -f coverage_summary.md ]; then
+            cat coverage_summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload LCOV Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lcov-report
+          path: |
+            lcov.info
+            coverage_summary.md
+          if-no-files-found: warn
+      - name: Upload Coverage to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          files: lcov.info
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+          verbose: true

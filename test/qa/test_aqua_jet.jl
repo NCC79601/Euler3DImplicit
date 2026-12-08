@@ -1,11 +1,29 @@
 using Test
 using Aqua
 using JET
-using Euler3DImplicit: SMatrix, SVector, ldiv!
+using Euler3DImplicit: BlockILU0Preconditioner, CGNS_TETRA_4, CGNS_TRI_3, MPIVector,
+                       SMatrix, SVector, block_matvec!, build_block_csr_pattern,
+                       cell_vertices, check_state_positivity, check_state_update,
+                       compute_eq_ref_scales, compute_forcing_term, compute_gcl_residuals,
+                       compute_median_dual, compute_residual_norms, convective_flux,
+                       factorize!, ldiv!, node_coord, patch_face_vertices, shrink_cfl,
+                       update_cfl
 
 @testset "Package Hygiene & Static Analysis (Aqua & JET)" begin
     @testset "Aqua.test_all" begin
         Aqua.test_all(Euler3DImplicit; ambiguities = false)
+    end
+
+    @testset "Exported Public API Docstring Coverage" begin
+        exported = filter(s -> s !== :Euler3DImplicit, names(Euler3DImplicit))
+        missing_docs = Symbol[]
+        for sym in exported
+            d = Base.Docs.doc(Base.Docs.Binding(Euler3DImplicit, sym))
+            if occursin("No documentation found", string(d))
+                push!(missing_docs, sym)
+            end
+        end
+        @test isempty(missing_docs)
     end
 
     @testset "JET Type Stability on Mesh & Discretization Hot Kernels" begin
@@ -94,10 +112,21 @@ using Euler3DImplicit: SMatrix, SVector, ldiv!
         eq0 = SVector(1.0, 0.0, 0.0, 0.5, 2.0)
         JET.@test_opt compute_eq_ref_scales(eq0, 2.3)
 
-        # Sprint 6 monitor field evaluators
+        # Sprint 6 monitor field evaluators & Sprint 7 adjoint hot helpers
         n_unit = SVector(0.0, 0.0, 1.0)
         JET.@test_opt evaluate_field(TotalPressureField(), W, n_unit, gas)
         JET.@test_opt evaluate_field(MachField(), W, n_unit, gas)
         JET.@test_opt evaluate_field(EntropyField(), W, n_unit, gas)
+        JET.@test_opt Euler3DImplicit._zero_workspace!(ResidualWorkspace{Float64}(4))
+        JET.@test_opt Euler3DImplicit._bc_param_count(
+            InletBC("in", String[], 1.0, 1.0, "normal_to_patch")
+        )
+        U_tmp = ones(Float64, 5, 2)
+        JET.@test_opt Euler3DImplicit._load_state(U_tmp, 1)
+        JET.@test_opt Euler3DImplicit._derived_thermodynamics(
+            SVector(1.2, 100.0, 0.0, 0.0, 101325.0),
+            ReferenceScales(1.0, 101325.0, 300.0, IdealAir(1.4, 287.058))
+        )
+        JET.@test_opt Euler3DImplicit._finalize_ks(1.0, 2.0, 1.0, 50.0, 1.0, true)
     end
 end

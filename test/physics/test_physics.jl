@@ -1,5 +1,10 @@
 using Test
-using Euler3DImplicit: MPI, SVector, dot, norm
+using Euler3DImplicit: MPI, SVector, build_local_distributed_mesh, compute_reference_scales,
+                       conservative_to_primitive!, convective_flux, dot,
+                       extract_partition_submeshes, match_periodic_interfaces,
+                       nondim_conservative, nondim_gas, nondim_primitive, norm,
+                       partition_mesh, redim_conservative, redim_primitive, total_energy,
+                       total_enthalpy
 
 @testset "Physics: EOS, Nondim, HLLC & BCs" begin
     @testset "Ideal Gas EOS & State Conversions" begin

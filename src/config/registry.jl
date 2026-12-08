@@ -158,8 +158,6 @@ function parse_bool(val, field::AbstractString)::Bool
     throw(ConfigError("Expected a boolean for `$field`, got $(repr(val))."))
 end
 
-@inline _parse_bool(val, field::AbstractString)::Bool = parse_bool(val, field)
-
 """
     parse_vec3(val, field::AbstractString) -> SVector{3, Float64}
 
