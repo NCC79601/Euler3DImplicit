@@ -43,8 +43,8 @@ if rank == 0
         @test filesize(part_vtu) > 0
     end
     @test isfile(joinpath(tmp_dir, "solver.log"))
-    @test isfile(joinpath(tmp_dir, "residuals.csv"))
-    @test isfile(joinpath(tmp_dir, "run_meta.json"))
+    @test isfile(joinpath(tmp_dir, "solver_history.csv"))
+    @test isfile(joinpath(tmp_dir, "solver_meta.yml"))
 
     sim_serial = solve(
         cfg, MPI.COMM_NULL; print_stdout = false, output_dir = joinpath(tmp_dir, "serial_ref")

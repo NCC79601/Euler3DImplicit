@@ -46,7 +46,7 @@ function _make_mpi_adjoint_cfg(out_dir::AbstractString)
         ConstRelativeResidualDrop(1.0e-12),
         nl.max_iterations
     )
-    adj_cfg = AdjointSolverConfig(100, 500, 1.0e-10, true, "", "adjoint_sensitivities", Inf)
+    adj_cfg = AdjointSolverConfig(100, 500, 1.0e-10, true, "", "adjoint_derivatives", Inf)
     solver_new = SolverConfig(
         base_cfg.solver.parallel,
         base_cfg.solver.linear_solver,
@@ -172,9 +172,13 @@ function run_adjoint_worker()
                 )
                 @assert isfile(part_vtu) && filesize(part_vtu) > 0
             end
-            @assert isfile(joinpath(tmp_dir, "adjoint_sensitivities.yml"))
-            @assert isfile(joinpath(tmp_dir, "adjoint_sensitivities.csv"))
+            @assert isfile(joinpath(tmp_dir, "adjoint_derivatives.yml"))
+            @assert isfile(joinpath(tmp_dir, "adjoint_derivatives.csv"))
             @assert isfile(joinpath(tmp_dir, "adjoint_history.csv"))
+            @assert isfile(joinpath(tmp_dir, "adjoint_solver.log"))
+            @assert isfile(joinpath(tmp_dir, "adjoint_meta.yml"))
+            @assert isfile(joinpath(tmp_dir, "solver_meta.yml"))
+            @assert isfile(joinpath(tmp_dir, "monitors.yml"))
 
             cfg_ser = _make_mpi_adjoint_cfg(joinpath(tmp_dir, "serial_ref"))
             sim_ser = solve(cfg_ser, MPI.COMM_NULL; print_stdout = false)
@@ -196,7 +200,7 @@ function run_adjoint_worker()
                 @assert psi_err < 1.0e-8 "Objective $(r_mpi.name) psi MPI vs serial mismatch: $psi_err"
                 @assert dX_err < 1.0e-8 "Objective $(r_mpi.name) dJ_dX MPI vs serial mismatch: $dX_err"
 
-                for ((k_m, v_m, _), (k_s, v_s, _)) in zip(r_mpi.bc_sensitivities, r_ser.bc_sensitivities)
+                for ((k_m, v_m, _), (k_s, v_s, _)) in zip(r_mpi.bc_derivatives, r_ser.bc_derivatives)
                     @assert k_m == k_s
                     @assert isapprox(v_m, v_s; rtol = 1.0e-7, atol = 1.0e-11) "Objective $(r_mpi.name) BC[$k_m] MPI vs serial mismatch: mpi=$v_m, ser=$v_s"
                 end

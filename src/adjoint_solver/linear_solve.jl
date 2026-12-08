@@ -126,7 +126,7 @@ function _solve_adjoint_ptc!(
             clamp(inner_rtol, adj_cfg.tolerance * 0.1, 0.1),
             adj_cfg.export_vtk,
             adj_cfg.vtk_prefix,
-            adj_cfg.sensitivity_file,
+            adj_cfg.derivative_file,
             cfl
         )
         lin_step = _solve_adjoint_gmres!(Δψ_owned, op_ptc, r_adj_mat, inner_cfg, gmres_ws)

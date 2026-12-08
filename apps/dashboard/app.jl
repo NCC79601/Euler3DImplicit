@@ -1,6 +1,7 @@
 using Dash
 using JSON
 using Printf: @sprintf
+using YAML
 
 include("data.jl")
 include("figures.jl")

@@ -33,7 +33,7 @@ function OutputConfig(
         header_interval::Int,
         terminal_plot::Bool
 )
-    mon_file = _resolve_output_file("monitors.csv", directory)
+    mon_file = _resolve_output_file("monitor_history.csv", directory)
     return OutputConfig(
         directory,
         vtk_prefix,
@@ -58,8 +58,8 @@ function OutputConfig(
     vtk_prefix = String(get(dict, "vtk_prefix", case_name))
     write_vtk = parse_bool(get(dict, "write_vtk", true), "output.write_vtk")
     log_file = _resolve_output_file(get(dict, "log_file", "solver.log"), dir)
-    history_file = _resolve_output_file(get(dict, "history_file", "residuals.csv"), dir)
-    monitor_file = _resolve_output_file(get(dict, "monitor_file", "monitors.csv"), dir)
+    history_file = _resolve_output_file(get(dict, "history_file", "solver_history.csv"), dir)
+    monitor_file = _resolve_output_file(get(dict, "monitor_file", "monitor_history.csv"), dir)
     print_interval = parse_int(get(dict, "print_interval", 1), "output.print_interval")
     monitor_interval = parse_int(get(dict, "monitor_interval", 1), "output.monitor_interval")
     header_interval = parse_int(get(dict, "header_interval", 50), "output.header_interval")

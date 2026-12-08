@@ -14,7 +14,7 @@
 
 Execute the complete end-to-end JFNK simulation pipeline: mesh distribution, spatial
 discretization, flow initialization, Newton-PTC steady solve, VTK solution export, and
-discrete adjoint sensitivity analysis when any monitor specifies `adjoint: true`.
+discrete adjoint derivative analysis when any monitor specifies `adjoint: true`.
 """
 function solve(
         cfg::SimulationConfig,

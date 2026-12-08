@@ -183,12 +183,12 @@ end
         act::AdjointActiveBuffers{T},
         U::Matrix{T},
         disc::SpatialDiscretization{T},
-        ctx::AdjointSensitivityContext,
+        ctx::AdjointDerivativeContext,
         comm::MPI.Comm,
     ) -> T
 
 Shared AD-active evaluation of geometry/WLSQ, spatial residual `act.R_buf`, and scalar
-objective `J` (returned on rank 0) for both Reverse total sensitivity and Forward-AD tests.
+objective `J` (returned on rank 0) for both Reverse total derivative and Forward-AD tests.
 """
 function _evaluate_active_residual_and_objective!(
         coords_dim::Matrix{T},
@@ -196,7 +196,7 @@ function _evaluate_active_residual_and_objective!(
         act::AdjointActiveBuffers{T},
         U::Matrix{T},
         disc::SpatialDiscretization{T},
-        ctx::AdjointSensitivityContext,
+        ctx::AdjointDerivativeContext,
         comm::MPI.Comm
 )::T where {T}
     recompute_geometry_and_wlsq!(
@@ -223,7 +223,7 @@ function _evaluate_active_residual_and_objective!(
     return is_root ? act.topo_vals[ctx.obj_topo_idx] : zero(T)
 end
 
-# Implicit-function sensitivity functional: J(U, X, α_bc) - ψᵀ R(U, X, α_bc), whose
+# Implicit-function derivative functional: J(U, X, α_bc) - ψᵀ R(U, X, α_bc), whose
 # reverse-AD derivative at fixed U yields dJ/dx = ∂J/∂x - ψᵀ ∂R/∂x.
 function _total_derivative_eval(
         coords_dim::Matrix{T},
@@ -232,7 +232,7 @@ function _total_derivative_eval(
         U::Matrix{T},
         ψ::Matrix{T},
         disc::SpatialDiscretization{T},
-        ctx::AdjointSensitivityContext,
+        ctx::AdjointDerivativeContext,
         comm::MPI.Comm
 )::T where {T}
     J_val = _evaluate_active_residual_and_objective!(
@@ -307,7 +307,7 @@ function _build_adjoint_diff_workspace(
     )
     dact = _clone_zero_active_buffers(act)
     mons_tuple = Tuple(mons_sub)
-    ctx = AdjointSensitivityContext{typeof(mons_tuple)}(
+    ctx = AdjointDerivativeContext{typeof(mons_tuple)}(
         diff_topo,
         mons_tuple,
         mon_map_idx,
@@ -319,7 +319,7 @@ function _build_adjoint_diff_workspace(
     return AdjointDiffWorkspace{T, typeof(mons_tuple)}(act, dact, ctx)
 end
 
-function _compute_total_sensitivities!(
+function _compute_total_derivatives!(
         dX::Matrix{Float64},
         dα_bc::Vector{Float64},
         ψ::Matrix{Float64},

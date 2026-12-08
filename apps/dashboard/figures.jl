@@ -178,7 +178,7 @@ function _series_traces(
     mon_fig = (
         data = mon_traces,
         layout = (
-            title = isempty(mon_traces) ? "Monitors (no monitors.csv data)" :
+            title = isempty(mon_traces) ? "Monitors (no monitor_history.csv data)" :
                     "Monitor History",
             xaxis = (title = "Nonlinear Iteration",),
             yaxis = (title = "Monitor Value", exponentformat = "e"),

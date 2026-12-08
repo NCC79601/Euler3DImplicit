@@ -115,11 +115,11 @@ include("adjoint_solver/differentiation/geometry_eval.jl")
 include("adjoint_solver/differentiation/bc_params.jl")
 include("adjoint_solver/vjp_operator.jl")
 include("adjoint_solver/linear_solve.jl")
-include("adjoint_solver/sensitivity.jl")
+include("adjoint_solver/derivatives.jl")
 include("adjoint_solver/verify.jl")
 include("adjoint_solver/solve.jl")
 
-# 11. VTK, PVTU, and sensitivity export
+# 11. VTK, PVTU, and derivative export
 include("io/vtk_common.jl")
 include("io/mesh_vtk.jl")
 include("io/solution_vtk.jl")
@@ -261,7 +261,7 @@ export RawMesh,
        export_patches_vtk,
        export_solution_vtk,
        export_adjoint_vtk,
-       export_adjoint_sensitivities,
+       export_adjoint_derivatives,
        solve
 
 end # module Euler3DImplicit

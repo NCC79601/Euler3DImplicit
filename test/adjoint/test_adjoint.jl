@@ -65,7 +65,7 @@ function _make_adjoint_test_config(
         1.0e-10,
         export_vtk,
         "",
-        "adjoint_sensitivities",
+        "adjoint_derivatives",
         ptc_cfl
     )
     solver_new = SolverConfig(
@@ -79,8 +79,8 @@ function _make_adjoint_test_config(
         "bump_adjoint",
         false,
         joinpath(String(out_dir), "solver.log"),
-        joinpath(String(out_dir), "residuals.csv"),
-        joinpath(String(out_dir), "monitors.csv"),
+        joinpath(String(out_dir), "solver_history.csv"),
+        joinpath(String(out_dir), "monitor_history.csv"),
         base_cfg.output.print_interval,
         base_cfg.output.monitor_interval,
         base_cfg.output.header_interval,
@@ -239,7 +239,7 @@ end
                 )
                 @test fwd.linear_converged
                 adj_dir = dot(adj_res.dJ_dX[:, 1:n_owned], dX_dir[:, 1:n_owned]) +
-                          dot([s[2] for s in adj_res.bc_sensitivities], dα_bc_dir)
+                          dot([s[2] for s in adj_res.bc_derivatives], dα_bc_dir)
                 @test abs(adj_dir - fwd.dJ_total) / max(abs(fwd.dJ_total), 1.0e-30) < 1.0e-6
             end
 
@@ -258,15 +258,31 @@ end
                       max(norm(a_inf.dJ_dX[:, 1:n_owned]), 1.0e-30) < 1.0e-8
             end
 
-            # Verify VTK, YAML, CSV, and live adjoint convergence history artifacts
+            # Verify VTK, YAML, CSV, metadata, and live adjoint convergence history artifacts
             vtu_path = joinpath(tmpdir, "main", "adjoint_bump_adjoint.vtu")
-            yml_path = joinpath(tmpdir, "main", "adjoint_sensitivities.yml")
-            csv_path = joinpath(tmpdir, "main", "adjoint_sensitivities.csv")
+            yml_path = joinpath(tmpdir, "main", "adjoint_derivatives.yml")
+            csv_path = joinpath(tmpdir, "main", "adjoint_derivatives.csv")
             hist_path = joinpath(tmpdir, "main", "adjoint_history.csv")
             ptc_hist_path = joinpath(tmpdir, "ptc", "adjoint_history.csv")
+            adj_meta_path = joinpath(tmpdir, "main", "adjoint_meta.yml")
+            solver_meta_path = joinpath(tmpdir, "main", "solver_meta.yml")
+            mon_yml_path = joinpath(tmpdir, "main", "monitors.yml")
             @test isfile(vtu_path) && filesize(vtu_path) > 0
             @test isfile(yml_path) && isfile(csv_path)
             @test isfile(hist_path) && isfile(ptc_hist_path)
+            @test isfile(adj_meta_path) && isfile(solver_meta_path) && isfile(mon_yml_path)
+
+            adj_meta = YAML.load_file(adj_meta_path)
+            @test adj_meta["status"] == "CONVERGED"
+            @test adj_meta["n_objectives"] == 3 && adj_meta["n_converged"] == 3
+            @test haskey(adj_meta["objectives"], "bump_drag")
+            @test adj_meta["objectives"]["bump_drag"]["converged"] === true
+
+            mon_meta = YAML.load_file(mon_yml_path)
+            @test mon_meta["status"] == "CONVERGED"
+            @test mon_meta["monitors"]["bump_drag"]["unit"] == "N"
+            @test mon_meta["monitors"]["total_pressure_ratio"]["unit"] == "-"
+            @test mon_meta["monitors"]["inlet_p0"]["output"] === false
 
             hist_lines = readlines(hist_path)
             @test hist_lines[1] ==
@@ -285,7 +301,7 @@ end
                 @test haskey(parsed["objectives"], nm)
                 @test parsed["objectives"][nm]["converged"] === true
                 @test haskey(
-                    parsed["objectives"][nm]["bc_sensitivities"],
+                    parsed["objectives"][nm]["bc_derivatives"],
                     "outlet.static_pressure"
                 )
             end
@@ -298,14 +314,16 @@ end
             @test isfile(log_path) && isfile(adj_log_path)
             log_txt = read(log_path, String)
             adj_log_txt = read(adj_log_path, String)
-            for txt in (log_txt, adj_log_txt)
-                @test occursin("Adjoint [1/3]: total_pressure_ratio", txt)
-                @test occursin("Adjoint[total_pressure_ratio]:", txt)
-                @test occursin("Adjoint[bump_drag]:", txt)
-                @test occursin("Adjoint Convergence [total_pressure_ratio]:", txt)
-                @test occursin("Adjoint Convergence [bump_drag]:", txt)
-                @test occursin("Exported adjoint sensitivities", txt)
-            end
+            @test occursin("adjoint_solver.log", log_txt)
+            @test occursin("Discrete adjoint solve finished: 3/3 converged", log_txt)
+            @test !occursin("Adjoint [1/3]: total_pressure_ratio", log_txt)
+            @test !occursin("Adjoint Convergence [total_pressure_ratio]:", log_txt)
+            @test occursin("Adjoint [1/3]: total_pressure_ratio", adj_log_txt)
+            @test occursin("Adjoint[total_pressure_ratio]:", adj_log_txt)
+            @test occursin("Adjoint[bump_drag]:", adj_log_txt)
+            @test occursin("Adjoint Convergence [total_pressure_ratio]:", adj_log_txt)
+            @test occursin("Adjoint Convergence [bump_drag]:", adj_log_txt)
+            @test occursin("Exported adjoint derivatives", adj_log_txt)
             adj_lines = split(adj_log_txt, '\n')
             hdr_pos = findfirst(l -> occursin("GMRES |", l), adj_lines)
             @test hdr_pos !== nothing
@@ -333,7 +351,7 @@ end
                 fd_pout = (vp[nm] - vm[nm]) / (2 * dp)
                 adj_pout = only(
                     [v
-                     for (key, v, _) in a_res.bc_sensitivities
+                     for (key, v, _) in a_res.bc_derivatives
                      if
                      key == "outlet.static_pressure"]
                 )
@@ -366,7 +384,7 @@ end
                 )
                 adj_dir = dot(a_res.dJ_dX[:, 1:(sim_avg.disc.n_owned)],
                     dX_dir[:, 1:(sim_avg.disc.n_owned)]) +
-                          dot([s[2] for s in a_res.bc_sensitivities], dα_bc_dir)
+                          dot([s[2] for s in a_res.bc_derivatives], dα_bc_dir)
                 @test abs(adj_dir - fwd.dJ_total) / max(abs(fwd.dJ_total), 1.0e-30) < 1.0e-6
             end
         end

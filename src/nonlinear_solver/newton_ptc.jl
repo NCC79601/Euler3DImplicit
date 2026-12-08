@@ -409,6 +409,10 @@ function solve_steady!(
         status,
         termination_reason
     )
+    meta_status = status == :converged ? "CONVERGED" :
+                  (status == :diverged ? "DIVERGED" : "STOPPED")
+    monitor_manager !== nothing &&
+        write_monitor_summary!(monitor_manager, cfg.metadata.name, meta_status)
     logger !== nothing && finalize_logger!(logger, result)
     return result
 end

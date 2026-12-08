@@ -231,7 +231,7 @@ end
 """
     halo_accumulate!(adj_data::AbstractMatrix{T}, plan::HaloPlan, comm::MPI.Comm) where {T}
 
-Adjoint (linear transpose) of `halo_exchange!`: gathers shadow/adjoint sensitivities from
+Adjoint (linear transpose) of `halo_exchange!`: gathers shadow/adjoint derivatives from
 halo and periodic-ghost columns back to their owning columns via `+=`, and zeroes the
 received halo/ghost slots.
 """

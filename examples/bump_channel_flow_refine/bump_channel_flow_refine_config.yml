@@ -170,15 +170,15 @@ solver:
     max_iterations: 1000
     tolerance: 1e-10
     export_vtk: true
-    sensitivity_file: adjoint_sensitivities
+    derivative_file: adjoint_derivatives
 
 output:
   directory: ./output
   vtk_prefix: bump_channel_flow_refine
   write_vtk: true
   log_file: solver.log
-  history_file: residuals.csv
-  monitor_file: monitors.csv
+  history_file: solver_history.csv
+  monitor_file: monitor_history.csv
   print_interval: 1
   monitor_interval: 1
   header_interval: 50

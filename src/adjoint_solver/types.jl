@@ -1,7 +1,7 @@
 """
     AdjointObjectiveResult
 
-Solved discrete adjoint state and total sensitivity result for a single objective monitor
+Solved discrete adjoint state and total derivative result for a single objective monitor
 using the implicit-function formulation `(∂R/∂U)ᵀ ψ = (∂J/∂U)ᵀ` and
 `dJ/dx = ∂J/∂x - ψᵀ ∂R/∂x`.
 """
@@ -14,7 +14,7 @@ struct AdjointObjectiveResult
     wall_time_s::Float64
     ψ::Matrix{Float64}
     dJ_dX::Matrix{Float64}
-    bc_sensitivities::Vector{Tuple{String, Float64, String}}
+    bc_derivatives::Vector{Tuple{String, Float64, String}}
 end
 
 """
@@ -94,7 +94,7 @@ end
     AdjointActiveBuffers{T<:AbstractFloat}
 
 Mutable floating-point scratch buffers traced as `Duplicated(act, dact)` by `Enzyme`
-during reverse sensitivity evaluation and forward-AD tangent verification.
+during reverse derivative evaluation and forward-AD tangent verification.
 """
 struct AdjointActiveBuffers{T <: AbstractFloat}
     geom_nd::DualGeometry{T}
@@ -109,12 +109,12 @@ struct AdjointActiveBuffers{T <: AbstractFloat}
 end
 
 """
-    AdjointSensitivityContext{MT<:Tuple}
+    AdjointDerivativeContext{MT<:Tuple}
 
 Constant topological and configuration metadata passed as `Const(ctx)` into active
-residual and objective sensitivity kernels.
+residual and objective derivative kernels.
 """
-struct AdjointSensitivityContext{MT <: Tuple}
+struct AdjointDerivativeContext{MT <: Tuple}
     diff_topo::GeometryDiffTopology
     mons_tuple::MT
     mon_map_idx::Vector{Int}
@@ -127,13 +127,13 @@ end
 """
     AdjointDiffWorkspace{T<:AbstractFloat, MT<:Tuple}
 
-Bundled primal/shadow active buffers and constant metadata for sensitivity evaluation and
+Bundled primal/shadow active buffers and constant metadata for derivative evaluation and
 Forward-AD verification for a single objective monitor.
 """
 struct AdjointDiffWorkspace{T <: AbstractFloat, MT <: Tuple}
     act::AdjointActiveBuffers{T}
     dact::AdjointActiveBuffers{T}
-    ctx::AdjointSensitivityContext{MT}
+    ctx::AdjointDerivativeContext{MT}
 end
 
 function _zero_active_buffers!(buf::AdjointActiveBuffers{T}) where {T}

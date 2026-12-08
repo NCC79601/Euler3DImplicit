@@ -18,9 +18,10 @@ end
 """
     SolverLogger
 
-Rank-0 convergence logger producing structured terminal/file logs (`solver.log`), full
-raw & normalized CSV history (`residuals.csv`), metadata (`run_meta.json`), and terminal
-Unicode Braille convergence plots.
+Rank-0 convergence logger producing structured terminal/file logs (`solver.log`, plus
+exclusive `adjoint_solver.log` during discrete adjoint solves), full raw & normalized CSV
+history (`solver_history.csv`), YAML metadata (`solver_meta.yml`), and terminal Unicode Braille
+convergence plots.
 """
 mutable struct SolverLogger
     is_root::Bool
@@ -33,7 +34,9 @@ mutable struct SolverLogger
     printed_rows::Int
     n_ranks::Int
     n_dofs::Int
-    meta_extra::String
+    ptc_name::String
+    lagging_name::String
+    limiter_name::String
     history::Vector{NonlinearHistoryEntry}
 end
 
@@ -66,10 +69,11 @@ function SolverLogger(
         end
     end
 
-    ptc_str = string(config_name(typeof(cfg.solver.nonlinear_solver.ptc)))
-    lag_str = string(config_name(typeof(cfg.solver.nonlinear_solver.preconditioner_lagging)))
-    lim_str = string(config_name(typeof(cfg.physics.limiter)))
-    meta_extra = "\"ptc\":\"$ptc_str\",\"lagging\":\"$lag_str\",\"limiter\":\"$lim_str\""
+    ptc_name = string(config_name(typeof(cfg.solver.nonlinear_solver.ptc)))
+    lagging_name = string(
+        config_name(typeof(cfg.solver.nonlinear_solver.preconditioner_lagging))
+    )
+    limiter_name = string(config_name(typeof(cfg.physics.limiter)))
 
     return SolverLogger(
         is_root,
@@ -82,7 +86,9 @@ function SolverLogger(
         0,
         1,
         0,
-        meta_extra,
+        ptc_name,
+        lagging_name,
+        limiter_name,
         NonlinearHistoryEntry[]
     )
 end
@@ -110,13 +116,13 @@ function _emit_line(logger::SolverLogger, msg::String)
         println(msg)
         flush(stdout)
     end
-    if logger.log_io !== nothing
-        println(logger.log_io, msg)
-        flush(logger.log_io)
-    end
+    # Route file output exclusively to `adjoint_solver.log` while it is open.
     if logger.adjoint_log_io !== nothing
         println(logger.adjoint_log_io, msg)
         flush(logger.adjoint_log_io)
+    elseif logger.log_io !== nothing
+        println(logger.log_io, msg)
+        flush(logger.log_io)
     end
     return nothing
 end
@@ -128,13 +134,12 @@ function log_info!(logger::SolverLogger, msg::AbstractString)
         @info msg
         flush(stderr)
     end
-    if logger.log_io !== nothing
-        println(logger.log_io, "[Info] ", msg)
-        flush(logger.log_io)
-    end
     if logger.adjoint_log_io !== nothing
         println(logger.adjoint_log_io, "[Info] ", msg)
         flush(logger.adjoint_log_io)
+    elseif logger.log_io !== nothing
+        println(logger.log_io, "[Info] ", msg)
+        flush(logger.log_io)
     end
     return nothing
 end
@@ -146,13 +151,12 @@ function log_warn!(logger::SolverLogger, msg::AbstractString)
         @warn msg
         flush(stderr)
     end
-    if logger.log_io !== nothing
-        println(logger.log_io, "[Warn] ", msg)
-        flush(logger.log_io)
-    end
     if logger.adjoint_log_io !== nothing
         println(logger.adjoint_log_io, "[Warn] ", msg)
         flush(logger.adjoint_log_io)
+    elseif logger.log_io !== nothing
+        println(logger.log_io, "[Warn] ", msg)
+        flush(logger.log_io)
     end
     return nothing
 end
@@ -169,6 +173,16 @@ end
 
 const _ADJ_TABLE_HEADER = " GMRES |    ||R||_2    |   Rel ||R||  |  PTC |     CFL    |  Time(s)"
 const _ADJ_TABLE_SEP = repeat("-", length(_ADJ_TABLE_HEADER))
+
+function log_adjoint_banner!(logger::SolverLogger, n_objs::Int)
+    logger.is_root || return nothing
+    _emit_line(
+        logger,
+        @sprintf("Euler3DImplicit Discrete Adjoint | case=%s | ranks=%d | global_DOFs=%d | objectives=%d",
+            logger.case_name, logger.n_ranks, logger.n_dofs, n_objs)
+    )
+    return nothing
+end
 
 function log_adjoint_header!(
         logger::SolverLogger,
@@ -220,31 +234,31 @@ function log_adjoint_plot!(
     return nothing
 end
 
-function _write_run_meta(
+function _write_solver_meta(
         logger::SolverLogger,
         status::String,
         last_e::Union{Nothing, NonlinearHistoryEntry} = nothing
 )
     logger.is_root || return nothing
     isempty(logger.out_cfg.directory) && return nothing
-    path = joinpath(logger.out_cfg.directory, "run_meta.json")
+    path = joinpath(logger.out_cfg.directory, "solver_meta.yml")
     tmp = path * ".tmp"
     iter_v = last_e === nothing ? 0 : last_e.iter
     rel_v = last_e === nothing ? 1.0 : last_e.rel_R
     wall_v = last_e === nothing ? 0.0 : last_e.wall_time_s
     rss_v = last_e === nothing ? 0.0 : last_e.rss_total_mib
     open(tmp, "w") do io
-        @printf(io,
-            "{\"case_name\":\"%s\",\"status\":\"%s\",\"n_ranks\":%d,\"global_DOFs\":%d,%s,\"iter\":%d,\"rel_R\":%.10e,\"wall_time_s\":%.4f,\"rss_total_mib\":%.2f}\n",
-            escape_string(logger.case_name),
-            status,
-            logger.n_ranks,
-            logger.n_dofs,
-            logger.meta_extra,
-            iter_v,
-            rel_v,
-            wall_v,
-            rss_v)
+        println(io, "case_name: \"$(escape_string(logger.case_name))\"")
+        println(io, "status: $(status)")
+        println(io, "n_ranks: $(logger.n_ranks)")
+        println(io, "global_DOFs: $(logger.n_dofs)")
+        println(io, "ptc: $(logger.ptc_name)")
+        println(io, "lagging: $(logger.lagging_name)")
+        println(io, "limiter: $(logger.limiter_name)")
+        println(io, "iter: $(iter_v)")
+        println(io, @sprintf("rel_R: %.10e", rel_v))
+        println(io, @sprintf("wall_time_s: %.4f", wall_v))
+        println(io, @sprintf("rss_total_mib: %.2f", rss_v))
     end
     mv(tmp, path; force = true)
     return nothing
@@ -260,7 +274,7 @@ function log_header!(logger::SolverLogger, n_ranks::Int, n_dofs::Int)
             logger.case_name, n_ranks, n_dofs)
     )
     _print_table_header!(logger)
-    _write_run_meta(logger, "Running")
+    _write_solver_meta(logger, "Running")
     return nothing
 end
 
@@ -325,7 +339,7 @@ function log_step!(
     end
 
     if mod(entry.iter, 5) == 0
-        _write_run_meta(logger, "Running", entry)
+        _write_solver_meta(logger, "Running", entry)
     end
     return nothing
 end
@@ -371,11 +385,11 @@ function finalize_logger!(logger::SolverLogger, result::NonlinearSolveResult)
         end
     end
 
-    !isempty(logger.history) && _write_run_meta(logger, meta_status, logger.history[end])
+    !isempty(logger.history) && _write_solver_meta(logger, meta_status, logger.history[end])
     if logger.out_cfg.terminal_plot && length(logger.history) >= 2
         _emit_line(logger, "\n" * render_braille_residual_plot(logger.history))
     end
-    # Keep `log_io` open so downstream VTK and adjoint stages append to `solver.log`.
+    # Keep `log_io` open so downstream VTK and adjoint summary pointers append to `solver.log`.
     logger.csv_io !== nothing && close(logger.csv_io)
     logger.csv_io = nothing
     return nothing

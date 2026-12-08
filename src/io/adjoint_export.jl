@@ -63,16 +63,16 @@ function export_adjoint_vtk(
 end
 
 """
-    export_adjoint_sensitivities(
+    export_adjoint_derivatives(
         base_path::AbstractString,
         adj_results::Vector{AdjointObjectiveResult},
         comm::MPI.Comm = MPI.COMM_NULL,
     ) -> Tuple{String, String}
 
-Write scalar boundary-condition adjoint sensitivities on rank 0 to both
+Write scalar boundary-condition adjoint derivatives on rank 0 to both
 `<base_path>.yml` (clean YAML) and `<base_path>.csv`.
 """
-function export_adjoint_sensitivities(
+function export_adjoint_derivatives(
         base_path::AbstractString,
         adj_results::Vector{AdjointObjectiveResult},
         comm::MPI.Comm = MPI.COMM_NULL
@@ -94,8 +94,8 @@ function export_adjoint_sensitivities(
                 println(io, "    converged: $(res.converged)")
                 println(io, "    gmres_iters: $(res.n_iters)")
                 println(io, @sprintf("    rel_residual: %.12e", res.rel_residual))
-                println(io, "    bc_sensitivities:")
-                for (pkey, pval, punit) in res.bc_sensitivities
+                println(io, "    bc_derivatives:")
+                for (pkey, pval, punit) in res.bc_derivatives
                     println(io, "      $(pkey):")
                     println(io, @sprintf("        derivative: %.12e", pval))
                     println(io, "        unit: \"$(punit)\"")
@@ -106,11 +106,55 @@ function export_adjoint_sensitivities(
         open(csv_path, "w") do io
             println(io, "objective,parameter,value,unit")
             for res in adj_results
-                for (pkey, pval, punit) in res.bc_sensitivities
+                for (pkey, pval, punit) in res.bc_derivatives
                     println(io, @sprintf("%s,%s,%.12e,%s", res.name, pkey, pval, punit))
                 end
             end
         end
     end
     return (yml_path, csv_path)
+end
+
+function _write_adjoint_meta(
+        out_dir::AbstractString,
+        case_name::AbstractString,
+        status::AbstractString,
+        n_ranks::Int,
+        n_dofs::Int,
+        n_objectives::Int,
+        results::Vector{AdjointObjectiveResult},
+        wall_time_s::Float64,
+        rss_total_mib::Float64
+)
+    isempty(out_dir) && return nothing
+    mkpath(out_dir)
+    path = joinpath(out_dir, "adjoint_meta.yml")
+    tmp = path * ".tmp"
+    n_conv = count(r -> r.converged, results)
+    tot_gmres = sum(r.n_iters for r in results; init = 0)
+    open(tmp, "w") do io
+        println(io, "case_name: \"$(escape_string(String(case_name)))\"")
+        println(io, "status: $(status)")
+        println(io, "n_ranks: $(n_ranks)")
+        println(io, "global_DOFs: $(n_dofs)")
+        println(io, "n_objectives: $(n_objectives)")
+        println(io, "n_converged: $(n_conv)")
+        println(io, "total_gmres_iters: $(tot_gmres)")
+        println(io, @sprintf("wall_time_s: %.4f", wall_time_s))
+        println(io, @sprintf("rss_total_mib: %.2f", rss_total_mib))
+        if isempty(results)
+            println(io, "objectives: {}")
+        else
+            println(io, "objectives:")
+            for res in results
+                println(io, "  $(res.name):")
+                println(io, "    converged: $(res.converged)")
+                println(io, "    gmres_iters: $(res.n_iters)")
+                println(io, @sprintf("    rel_residual: %.12e", res.rel_residual))
+                println(io, @sprintf("    wall_time_s: %.4f", res.wall_time_s))
+            end
+        end
+    end
+    mv(tmp, path; force = true)
+    return path
 end

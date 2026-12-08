@@ -1,13 +1,14 @@
 """
     discover_runs(scan_root::AbstractString) -> Vector{String}
 
-Recursively discover run directories containing `residuals.csv` under `scan_root`.
+Recursively discover run directories containing `solver_history.csv` (or legacy
+`residuals.csv`) under `scan_root`.
 """
 function discover_runs(scan_root::AbstractString)::Vector{String}
     runs = String[]
     isdir(scan_root) || return runs
     for (root, _, files) in walkdir(scan_root)
-        if "residuals.csv" in files
+        if "solver_history.csv" in files || "residuals.csv" in files
             push!(runs, normpath(root))
         end
     end
@@ -75,13 +76,20 @@ end
 """
     load_run_data(run_dir::AbstractString) -> NamedTuple
 
-Load `residuals.csv`, optional `monitors.csv`, optional `adjoint_history.csv`, and optional
-`run_meta.json` from `run_dir`, normalizing legacy runs dynamically if per-equation normalized
-columns are absent.
+Load `solver_history.csv` (or legacy `residuals.csv`), optional `monitor_history.csv` (or
+`monitors.csv`), optional `adjoint_history.csv`, and optional `solver_meta.yml` (or legacy
+`run_meta.json`) from `run_dir`, normalizing legacy runs dynamically if per-equation
+normalized columns are absent.
 """
 function load_run_data(run_dir::AbstractString)
-    cols, _ = _parse_csv_columns(joinpath(run_dir, "residuals.csv"))
-    mon_cols, mon_headers = _parse_csv_columns(joinpath(run_dir, "monitors.csv"))
+    hist_path = isfile(joinpath(run_dir, "solver_history.csv")) ?
+                joinpath(run_dir, "solver_history.csv") :
+                joinpath(run_dir, "residuals.csv")
+    mon_path = isfile(joinpath(run_dir, "monitor_history.csv")) ?
+               joinpath(run_dir, "monitor_history.csv") :
+               joinpath(run_dir, "monitors.csv")
+    cols, _ = _parse_csv_columns(hist_path)
+    mon_cols, mon_headers = _parse_csv_columns(mon_path)
     mon_names = String[h for h in mon_headers if h != "iter"]
     adj_objs, adj_series = _parse_adjoint_history(joinpath(run_dir, "adjoint_history.csv"))
 
@@ -102,8 +110,17 @@ function load_run_data(run_dir::AbstractString)
         end
     end
 
-    meta_path = joinpath(run_dir, "run_meta.json")
-    meta = isfile(meta_path) ? JSON.parsefile(meta_path) : Dict{String, Any}()
+    yml_meta = joinpath(run_dir, "solver_meta.yml")
+    json_meta = joinpath(run_dir, "run_meta.json")
+    meta = if isfile(yml_meta)
+        parsed = YAML.load_file(yml_meta)
+        parsed isa AbstractDict ? Dict{String, Any}(string(k) => v for (k, v) in parsed) :
+        Dict{String, Any}()
+    elseif isfile(json_meta)
+        JSON.parsefile(json_meta)
+    else
+        Dict{String, Any}()
+    end
     return (
         cols = cols,
         mon_cols = mon_cols,

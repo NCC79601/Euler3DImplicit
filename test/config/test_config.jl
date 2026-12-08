@@ -205,7 +205,12 @@ Euler3DImplicit.field_unit(::TestCustomKineticField) = "J/kg"
         @test adj_def.max_iterations == 500
         @test adj_def.tolerance ≈ 1.0e-10
         @test adj_def.export_vtk
+        @test adj_def.derivative_file == "adjoint_derivatives"
         @test !hasproperty(adj_def, :enabled)
+
+        out_def = OutputConfig()
+        @test endswith(out_def.history_file, "solver_history.csv")
+        @test endswith(out_def.monitor_file, "monitor_history.csv")
 
         adj_cfg = AdjointSolverConfig(Dict(
             "restart" => 60,
@@ -213,12 +218,12 @@ Euler3DImplicit.field_unit(::TestCustomKineticField) = "J/kg"
             "tolerance" => 1e-8,
             "export_vtk" => false,
             "vtk_prefix" => "adj_custom",
-            "sensitivity_file" => "sens",
+            "derivative_file" => "deriv",
             "ptc_cfl" => 1e4
         ))
         @test adj_cfg.restart == 60 && adj_cfg.max_iterations == 250
         @test adj_cfg.tolerance ≈ 1.0e-8 && !adj_cfg.export_vtk
-        @test adj_cfg.vtk_prefix == "adj_custom" && adj_cfg.sensitivity_file == "sens"
+        @test adj_cfg.vtk_prefix == "adj_custom" && adj_cfg.derivative_file == "deriv"
         @test adj_cfg.ptc_cfl ≈ 1.0e4
 
         mons = parse_monitors([

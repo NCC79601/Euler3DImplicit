@@ -129,7 +129,7 @@ output:
   vtk_prefix: bump_channel_flow
   write_vtk: true
   log_file: solver.log
-  history_file: residuals.csv
+  history_file: solver_history.csv
   print_interval: 1
   header_interval: 50
   terminal_plot: true

@@ -11,7 +11,7 @@
     ) -> Vector{AdjointObjectiveResult}
 
 Solve discrete adjoint linear systems `(∂R/∂U)ᵀ ψ = (∂J/∂U)ᵀ` and compute coupled
-shape (`dJ/dX`) and non-geometric BC parameter (`dJ/dα_bc`) sensitivities using the
+shape (`dJ/dX`) and non-geometric BC parameter (`dJ/dα_bc`) derivatives using the
 implicit-function formulation for all monitors in `cfg.monitors` marked with `adjoint: true`.
 """
 function solve_adjoints!(
@@ -27,6 +27,7 @@ function solve_adjoints!(
     adj_cfg = cfg.solver.adjoint
     n_owned = disc.n_owned
     is_root = comm == MPI.COMM_NULL || MPI.Comm_rank(comm) == 0
+    n_ranks = comm == MPI.COMM_NULL ? 1 : MPI.Comm_size(comm)
     halo_exchange!(U, disc.halo_plan, comm)
 
     obj_positions = [k
@@ -35,14 +36,31 @@ function solve_adjoints!(
                      cfg.monitors[orig].adjoint]
     isempty(obj_positions) && return AdjointObjectiveResult[]
 
-    logger !== nothing && open_adjoint_log!(logger)
+    t_adj_start = time()
+    if logger !== nothing
+        log_info!(
+            logger,
+            "Starting discrete adjoint solve for $(length(obj_positions)) objective(s) (detailed log: adjoint_solver.log)..."
+        )
+        open_adjoint_log!(logger)
+    end
     results = AdjointObjectiveResult[]
     adj_io = nothing
     try
-        logger !== nothing && log_info!(
-            logger,
-            "Starting discrete adjoint solve for $(length(obj_positions)) objective(s)..."
-        )
+        if logger !== nothing
+            log_adjoint_banner!(logger, length(obj_positions))
+            log_info!(
+                logger,
+                "Starting discrete adjoint solve for $(length(obj_positions)) objective(s)..."
+            )
+        end
+        if is_root && !isempty(cfg.output.directory)
+            _write_adjoint_meta(
+                cfg.output.directory, cfg.metadata.name, "Running", n_ranks,
+                dmesh.n_global_dofs, length(obj_positions), results, 0.0,
+                query_memory_mib(MPI.COMM_NULL).rss_total_mib
+            )
+        end
 
         M1 = build_block_csr_pattern(disc.topo, n_owned)
         Δτ = ones(Float64, n_owned)
@@ -178,13 +196,13 @@ function solve_adjoints!(
             end
             halo_exchange!(ψ, disc.halo_plan, comm)
 
-            _compute_total_sensitivities!(
+            _compute_total_derivatives!(
                 dX, dα_bc, ψ, U, dmesh, disc, diff_ws, bc_pack, comm
             )
 
-            bc_sens = Tuple{String, Float64, String}[(bc_pack.meta[k].key, dα_bc[k],
-                                                         bc_pack.meta[k].unit)
-                                                     for k in eachindex(bc_pack.meta)]
+            bc_derivs = Tuple{String, Float64, String}[(bc_pack.meta[k].key, dα_bc[k],
+                                                           bc_pack.meta[k].unit)
+                                                       for k in eachindex(bc_pack.meta)]
             dt = time() - t0
             res = AdjointObjectiveResult(
                 obj_name,
@@ -195,9 +213,17 @@ function solve_adjoints!(
                 dt,
                 ψ,
                 copy(dX),
-                bc_sens
+                bc_derivs
             )
             push!(results, res)
+
+            if is_root && !isempty(cfg.output.directory)
+                _write_adjoint_meta(
+                    cfg.output.directory, cfg.metadata.name, "Running", n_ranks,
+                    dmesh.n_global_dofs, length(obj_positions), results,
+                    time() - t_adj_start, query_memory_mib(MPI.COMM_NULL).rss_total_mib
+                )
+            end
 
             if logger !== nothing
                 log_info!(
@@ -219,15 +245,37 @@ function solve_adjoints!(
                 log_info!(logger, "Exported adjoint VTK to $(vtk_prefix)...")
         end
 
-        if !isempty(adj_cfg.sensitivity_file)
-            sens_base = joinpath(cfg.output.directory, adj_cfg.sensitivity_file)
-            export_adjoint_sensitivities(sens_base, results, comm)
+        if !isempty(adj_cfg.derivative_file)
+            deriv_base = joinpath(cfg.output.directory, adj_cfg.derivative_file)
+            export_adjoint_derivatives(deriv_base, results, comm)
             logger !== nothing &&
-                log_info!(logger, "Exported adjoint sensitivities to $(sens_base).{yml,csv}.")
+                log_info!(logger, "Exported adjoint derivatives to $(deriv_base).{yml,csv}.")
+        end
+
+        rss_end = query_memory_mib(comm).rss_total_mib
+        if is_root && !isempty(cfg.output.directory)
+            n_conv = count(r -> r.converged, results)
+            adj_status = n_conv == length(results) ? "CONVERGED" :
+                         (n_conv > 0 ? "PARTIAL" : "FAILED")
+            _write_adjoint_meta(
+                cfg.output.directory, cfg.metadata.name, adj_status, n_ranks,
+                dmesh.n_global_dofs, length(obj_positions), results,
+                time() - t_adj_start, rss_end
+            )
         end
     finally
         adj_io !== nothing && close(adj_io)
         logger !== nothing && close_adjoint_log!(logger)
+    end
+
+    if logger !== nothing
+        n_conv = count(r -> r.converged, results)
+        tot_gmres = sum(r.n_iters for r in results; init = 0)
+        log_info!(
+            logger,
+            @sprintf("Discrete adjoint solve finished: %d/%d converged, total_GMRES=%d, wall=%.2fs (details in adjoint_solver.log).",
+                n_conv, length(results), tot_gmres, time() - t_adj_start)
+        )
     end
 
     return results
