@@ -194,7 +194,8 @@ function main()
     if !opts.merge_only
         _remove_cov_files!(src_dir)
         julia_exe = Base.julia_cmd()
-        color_flag = Base.have_color ? "--color=yes" : "--color=no"
+        color_flag = Base.have_color === true ? "--color=yes" :
+                     (Base.have_color === false ? "--color=no" : "--color=auto")
         cmd = `$julia_exe --project=$proj_dir $color_flag --code-coverage=user -e 'using Pkg; Pkg.test(; coverage = true)'`
         cmd = addenv(
             cmd,
