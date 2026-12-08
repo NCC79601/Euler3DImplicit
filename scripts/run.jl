@@ -48,7 +48,7 @@ function _parse_cli_args(args::Vector{String})
         end
     end
     isempty(cfg_path) && error(
-        "Usage: julia --project=. tools/run.jl <config.yml> [--np N] [--output-dir DIR]",
+        "Usage: julia --project=. scripts/run.jl <config.yml> [--np N] [--output-dir DIR]",
     )
     return (
         cfg_path = abspath(cfg_path),
@@ -63,7 +63,7 @@ function main()
     if opts.is_worker
         MPI.Initialized() || MPI.Init()
         try
-            run_simulation(opts.cfg_path, MPI.COMM_WORLD; output_dir = opts.output_dir)
+            solve(opts.cfg_path, MPI.COMM_WORLD; output_dir = opts.output_dir)
         finally
             MPI.Finalize()
         end
@@ -75,7 +75,7 @@ function main()
     np >= 1 || error("Process count `--np` must be >= 1, got $np.")
 
     if np == 1
-        run_simulation(cfg; output_dir = opts.output_dir)
+        solve(cfg; output_dir = opts.output_dir)
         return nothing
     end
 
@@ -104,4 +104,6 @@ function main()
     return nothing
 end
 
-main()
+if abspath(PROGRAM_FILE) == @__FILE__
+    main()
+end

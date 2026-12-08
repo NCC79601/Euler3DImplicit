@@ -1,5 +1,5 @@
 using Euler3DImplicit
-using Euler3DImplicit: MPI
+using Euler3DImplicit: MPI, compute_gcl_residuals
 
 function run_worker()
     MPI.Init()

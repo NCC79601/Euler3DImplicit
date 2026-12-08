@@ -1,6 +1,9 @@
 using Test
 using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_preconditioner,
-                       _smooth_rise_factor
+                       _smooth_rise_factor, check_state_positivity, check_state_update,
+                       compute_eq_ref_scales, compute_residual_norms, initial_cfl,
+                       line_search!, query_memory_mib, render_braille_residual_plot,
+                       shrink_cfl, update_cfl
 
 @testset "Nonlinear Solver: PTC, Globalization, Logger & Steady Solve" begin
     @testset "Switched Evolution Relaxation (SER) & Step-Size CFL Coupling" begin
@@ -101,7 +104,7 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
             test_cfg = SimulationConfig(
                 base_cfg.metadata, base_cfg.mesh, base_cfg.physics, base_cfg.solver, out_cfg
             )
-            logger = ResidualLogger(test_cfg, MPI.COMM_NULL; print_stdout = false)
+            logger = SolverLogger(test_cfg, MPI.COMM_NULL; print_stdout = false)
             Euler3DImplicit.log_header!(logger, 1, 100)
             eq0 = SVector(1.0, 0.5, 0.2, 0.1, 2.0)
             mem = query_memory_mib(MPI.COMM_NULL)
@@ -167,7 +170,7 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
             cfg_div = SimulationConfig(
                 base_cfg.metadata, base_cfg.mesh, base_cfg.physics, base_cfg.solver, out_div
             )
-            logger_div = ResidualLogger(cfg_div, MPI.COMM_NULL; print_stdout = false)
+            logger_div = SolverLogger(cfg_div, MPI.COMM_NULL; print_stdout = false)
             Euler3DImplicit.log_header!(logger_div, 1, 100)
             eq0 = SVector(1.0, 0.5, 0.2, 0.1, 2.0)
             mem = query_memory_mib(MPI.COMM_NULL)
@@ -198,7 +201,7 @@ using Euler3DImplicit: MPI, SVector, _kelley_quadratic_step, _should_rebuild_pre
         )
         cfg = load_config(cfg_path)
         mktempdir() do tmp
-            sim = run_simulation(cfg, MPI.COMM_NULL; print_stdout = false, output_dir = tmp)
+            sim = solve(cfg, MPI.COMM_NULL; print_stdout = false, output_dir = tmp)
             res = sim.result
             @test res.converged
             @test res.final_rel_R <= 1.0e-10

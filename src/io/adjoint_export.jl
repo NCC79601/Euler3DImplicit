@@ -19,18 +19,9 @@ function export_adjoint_vtk(
 )::Vector{String} where {T}
     isempty(adj_results) && return String[]
 
-    is_root = comm == MPI.COMM_NULL || MPI.Comm_rank(comm) == 0
-    is_root && mkpath(dirname(abspath(prefix)))
-    comm != MPI.COMM_NULL && MPI.Barrier(comm)
-
     compact_to_local, cells_out = _collect_local_physical_cells(dmesh)
+    coords_out = _extract_physical_coords(dmesh, compact_to_local)
     n_pts = length(compact_to_local)
-    coords_out = Matrix{Float64}(undef, 3, n_pts)
-    @inbounds for (p_idx, v) in enumerate(compact_to_local)
-        coords_out[1, p_idx] = Float64(dmesh.raw_mesh.coords[1, v])
-        coords_out[2, p_idx] = Float64(dmesh.raw_mesh.coords[2, v])
-        coords_out[3, p_idx] = Float64(dmesh.raw_mesh.coords[3, v])
-    end
 
     psi_comp_names = ("rho", "rhou", "rhov", "rhow", "rhoE")
     field_arrays = Vector{Tuple{String, Union{Vector{Float64}, Matrix{Float64}}}}()
@@ -68,19 +59,7 @@ function export_adjoint_vtk(
         vtk["Rank"] = rank_id
     end
 
-    return if dmesh.n_ranks == 1 || comm == MPI.COMM_NULL
-        vtk_grid(_write_adj!, prefix, coords_out, cells_out)
-    else
-        pvtk_grid(
-            _write_adj!,
-            prefix,
-            coords_out,
-            cells_out;
-            part = dmesh.rank + 1,
-            nparts = dmesh.n_ranks,
-            ismain = (dmesh.rank == 0)
-        )
-    end
+    return _write_distributed_vtk!(_write_adj!, prefix, dmesh, coords_out, cells_out, comm)
 end
 
 """

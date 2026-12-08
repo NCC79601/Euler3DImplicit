@@ -1,5 +1,6 @@
 using Test
-using Euler3DImplicit: SVector
+using Euler3DImplicit: CGNS_TRI_3, SVector, match_periodic_interfaces,
+                       match_translational_periodic
 
 @testset "Translational Periodic Matching" begin
     @testset "Synthetic Patch Matching & Bijection Guard" begin

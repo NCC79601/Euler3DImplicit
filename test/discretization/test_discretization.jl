@@ -1,5 +1,9 @@
 using Test
-using Euler3DImplicit: SVector
+using Euler3DImplicit: CGNS_TETRA_4, CGNS_TRI_3, SVector, build_local_distributed_mesh,
+                       build_wlsq_operators, compute_gradients!, compute_reference_scales,
+                       compute_residual_1st!, compute_residual_2nd!,
+                       extract_partition_submeshes, match_periodic_interfaces,
+                       nondimensionalize_geometry, partition_mesh
 
 function _make_single_tet_mesh()
     coords = [0.0 1.0 0.0 0.0

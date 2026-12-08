@@ -1,88 +1,3 @@
-@inline function _bc_discrete_mass_flux(
-        Wi::SVector{5, T},
-        S_nd::SVector{3, T},
-        n::SVector{3, T},
-        bc::InletBC,
-        flux::AbstractFlux,
-        gas::GasProperties,
-        ::T
-)::T where {T}
-    Wb = _inlet_boundary_state(Wi, n, bc, gas)
-    return compute_flux(flux, Wi, Wb, S_nd, gas)[1]
-end
-
-@inline function _bc_discrete_mass_flux(
-        Wi::SVector{5, T},
-        S_nd::SVector{3, T},
-        ::SVector{3, T},
-        bc::SupersonicInletBC,
-        flux::AbstractFlux,
-        gas::GasProperties,
-        ::T
-)::T where {T}
-    Wb = _freestream_primitive_state(
-        bc.mach, bc.pressure, bc.temperature, bc.direction, gas, T
-    )
-    return compute_flux(flux, Wi, Wb, S_nd, gas)[1]
-end
-
-@inline function _bc_discrete_mass_flux(
-        Wi::SVector{5, T},
-        S_nd::SVector{3, T},
-        n::SVector{3, T},
-        bc::OutletBC,
-        flux::AbstractFlux,
-        gas::GasProperties,
-        p_mean::T
-)::T where {T}
-    p_base = T(bc.static_pressure)
-    p_t = _outlet_target_pressure(
-        Wi[5], p_mean, p_base, bc.pressure_mode == "average", T(bc.profile_blend)
-    )
-    Wb = _outlet_boundary_state(Wi, n, p_t, p_base, T(bc.backflow_temperature), gas)
-    return compute_flux(flux, Wi, Wb, S_nd, gas)[1]
-end
-
-@inline function _bc_discrete_mass_flux(
-        Wi::SVector{5, T},
-        S_nd::SVector{3, T},
-        n::SVector{3, T},
-        bc::FarfieldBC,
-        flux::AbstractFlux,
-        gas::GasProperties,
-        ::T
-)::T where {T}
-    W_inf = _freestream_primitive_state(
-        bc.mach, bc.pressure, bc.temperature, bc.direction, gas, T
-    )
-    Wb = _farfield_boundary_state(Wi, W_inf, n, gas)
-    return compute_flux(flux, Wi, Wb, S_nd, gas)[1]
-end
-
-@inline function _bc_discrete_mass_flux(
-        ::SVector{5, T},
-        ::SVector{3, T},
-        ::SVector{3, T},
-        ::SlipWallBC,
-        ::AbstractFlux,
-        ::GasProperties,
-        ::T
-)::T where {T}
-    return zero(T)
-end
-
-@inline function _bc_discrete_mass_flux(
-        Wi::SVector{5, T},
-        S_nd::SVector{3, T},
-        ::SVector{3, T},
-        ::Nothing,
-        ::AbstractFlux,
-        ::GasProperties,
-        ::T
-)::T where {T}
-    return Wi[1] * (Wi[2] * S_nd[1] + Wi[3] * S_nd[2] + Wi[4] * S_nd[3])
-end
-
 function _evaluate_surface_field_stats(
         mtype::String,
         field,
@@ -101,15 +16,10 @@ function _evaluate_surface_field_stats(
         loc_area = zero(T)
         @inbounds for k in eachindex(pdata.owned_nodes)
             i = pdata.owned_nodes[k]
-            S = SVector{3, T}(
-                pdata.owned_normals[1, k],
-                pdata.owned_normals[2, k],
-                pdata.owned_normals[3, k]
-            )
+            S = _patch_normal(pdata, k)
             area = norm(S)
             area <= zero(T) && continue
-            n = S / area
-            val = evaluate_field(field, _load_primitive(U, i, gas_nd), n, gas_nd)
+            val = evaluate_field(field, _load_primitive(U, i, gas_nd), S / area, gas_nd)
             loc_sum += val * area
             loc_area += area
         end
@@ -117,22 +27,16 @@ function _evaluate_surface_field_stats(
         if mtype == "surface_integral"
             return scale * T(ref.L_ref^2) * glob_sum
         end
-        glob_area = _mpi_sum(loc_area, comm)
-        return glob_area > zero(T) ? scale * (glob_sum / glob_area) : zero(T)
+        return _finalize_weighted_mean(glob_sum, _mpi_sum(loc_area, comm), scale)
     elseif mtype in ("surface_min", "surface_max", "surface_ks_min", "surface_ks_max")
         is_max = mtype in ("surface_max", "surface_ks_max")
         loc_ext = is_max ? T(-Inf) : T(Inf)
         @inbounds for k in eachindex(pdata.owned_nodes)
             i = pdata.owned_nodes[k]
-            S = SVector{3, T}(
-                pdata.owned_normals[1, k],
-                pdata.owned_normals[2, k],
-                pdata.owned_normals[3, k]
-            )
+            S = _patch_normal(pdata, k)
             area = norm(S)
             area <= zero(T) && continue
-            n = S / area
-            val = evaluate_field(field, _load_primitive(U, i, gas_nd), n, gas_nd)
+            val = evaluate_field(field, _load_primitive(U, i, gas_nd), S / area, gas_nd)
             loc_ext = is_max ? max(loc_ext, val) : min(loc_ext, val)
         end
         glob_ext = _mpi_extrema(loc_ext, is_max, comm)
@@ -145,24 +49,17 @@ function _evaluate_surface_field_stats(
         loc_w = zero(T)
         @inbounds for k in eachindex(pdata.owned_nodes)
             i = pdata.owned_nodes[k]
-            S = SVector{3, T}(
-                pdata.owned_normals[1, k],
-                pdata.owned_normals[2, k],
-                pdata.owned_normals[3, k]
-            )
+            S = _patch_normal(pdata, k)
             area = norm(S)
             area <= zero(T) && continue
-            n = S / area
-            val = evaluate_field(field, _load_primitive(U, i, gas_nd), n, gas_nd)
+            val = evaluate_field(field, _load_primitive(U, i, gas_nd), S / area, gas_nd)
             diff = is_max ? (val - glob_ext) : (glob_ext - val)
             loc_wexp += area * exp(ks_rho * diff)
             loc_w += area
         end
-        glob_wexp = _mpi_sum(loc_wexp, comm)
-        glob_w = _mpi_sum(loc_w, comm)
-        glob_w > zero(T) || return zero(T)
-        log_term = log(glob_wexp / glob_w) / ks_rho
-        return scale * (is_max ? (glob_ext + log_term) : (glob_ext - log_term))
+        return _finalize_ks(
+            glob_ext, _mpi_sum(loc_wexp, comm), _mpi_sum(loc_w, comm), ks_rho, scale, is_max
+        )
     end
     error("Unsupported surface field monitor type \"$mtype\".")
 end
@@ -192,11 +89,7 @@ function _evaluate_surface_mass_flow(
 
     @inbounds for k in eachindex(pdata.owned_nodes)
         i = pdata.owned_nodes[k]
-        S = SVector{3, T}(
-            pdata.owned_normals[1, k],
-            pdata.owned_normals[2, k],
-            pdata.owned_normals[3, k]
-        )
+        S = _patch_normal(pdata, k)
         area = norm(S)
         area <= zero(T) && continue
         n = S / area
@@ -215,10 +108,8 @@ function _evaluate_surface_mass_flow(
     if mtype == "mass_flow"
         return m_scale * _mpi_sum(loc_mdot, comm)
     end
-    glob_weighted = _mpi_sum(loc_weighted, comm)
-    glob_abs_mdot = _mpi_sum(loc_abs_mdot, comm)
     scale = T(field_reference_scale(field, ref))
-    return glob_abs_mdot > zero(T) ? scale * (glob_weighted / glob_abs_mdot) : zero(T)
+    return _finalize_weighted_mean(_mpi_sum(loc_weighted, comm), _mpi_sum(loc_abs_mdot, comm), scale)
 end
 
 function _evaluate_surface_force(
@@ -249,9 +140,9 @@ function _evaluate_surface_force(
             pdata.face_areas[3, f]
         )
         da = third * dot(af, dir)
-        p1 = pressure(_load_U(U, v1), gas_nd)
-        p2 = pressure(_load_U(U, v2), gas_nd)
-        p3 = pressure(_load_U(U, v3), gas_nd)
+        p1 = pressure(_load_state(U, v1), gas_nd)
+        p2 = pressure(_load_state(U, v2), gas_nd)
+        p3 = pressure(_load_state(U, v3), gas_nd)
         if v1 <= n_owned
             loc_force += (c6 * p1 + c1 * (p2 + p3)) * da
         end

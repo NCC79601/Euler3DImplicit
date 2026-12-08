@@ -1,6 +1,7 @@
 using Test
 using Euler3DImplicit
-using Euler3DImplicit: MPI, SVector, dot, norm
+using Euler3DImplicit: MPI, SVector, dot, evaluate_monitors, nondim_primitive, norm,
+                       parse_monitors, resolve_monitors, total_enthalpy
 
 @testset "Monitors: Field Quantities, Integrals, KS & Composite DAG" begin
     cfg_path = joinpath(
@@ -234,7 +235,7 @@ using Euler3DImplicit: MPI, SVector, dot, norm
         cfg = SimulationConfig(
             base_cfg.metadata, base_cfg.mesh, base_cfg.physics, sol_short, out_cfg, mons
         )
-        res = run_simulation(cfg, MPI.COMM_NULL; print_stdout = false)
+        res = solve(cfg, MPI.COMM_NULL; print_stdout = false)
         @test res.monitors !== nothing
         mon_csv = joinpath(tmp, "monitors.csv")
         @test isfile(mon_csv)

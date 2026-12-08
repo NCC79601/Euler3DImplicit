@@ -7,7 +7,7 @@
         monitor_mgr::MonitorManager,
         cfg::SimulationConfig,
         comm::MPI.Comm = MPI.COMM_NULL;
-        logger::Union{Nothing, ResidualLogger} = nothing,
+        logger::Union{Nothing, SolverLogger} = nothing,
     ) -> Vector{AdjointObjectiveResult}
 
 Solve discrete adjoint linear systems `(∂R/∂U)ᵀ ψ = (∂J/∂U)ᵀ` and compute coupled
@@ -22,7 +22,7 @@ function solve_adjoints!(
         monitor_mgr::MonitorManager,
         cfg::SimulationConfig,
         comm::MPI.Comm = MPI.COMM_NULL;
-        logger::Union{Nothing, ResidualLogger} = nothing
+        logger::Union{Nothing, SolverLogger} = nothing
 )::Vector{AdjointObjectiveResult}
     adj_cfg = cfg.solver.adjoint
     n_owned = disc.n_owned

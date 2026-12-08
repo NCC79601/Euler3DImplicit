@@ -1,5 +1,10 @@
 using Euler3DImplicit
-using Euler3DImplicit: MPI, SVector, norm
+using Euler3DImplicit: BlockILU0Preconditioner, JFNKLinearOperator, MPI, SVector,
+                       assemble_jacobian_1st!, build_block_csr_pattern,
+                       build_local_distributed_mesh, compute_jvp!,
+                       compute_local_timestep!, compute_residual_2nd!,
+                       extract_partition_submeshes, factorize!, match_periodic_interfaces,
+                       norm, partition_mesh, solve_linear_system!
 
 function _fill_mpi_periodic_state!(U::Matrix{Float64}, disc::SpatialDiscretization)
     pitch_y = 0.3 / disc.ref.L_ref

@@ -1,4 +1,5 @@
 using Test
+using Euler3DImplicit: compute_median_dual, match_periodic_interfaces
 
 @testset "VTK Debug Export" begin
     cfg_path = joinpath(

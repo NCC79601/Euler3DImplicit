@@ -219,7 +219,7 @@ function _accumulate_edges_1st!(
         i = topo.edge_i[e]
         j = topo.edge_j[e]
         S = SVector{3, T}(edge_normals[1, e], edge_normals[2, e], edge_normals[3, e])
-        f = compute_flux(flux, _node_W(W, i), _node_W(W, j), S, gas)
+        f = compute_flux(flux, _load_state(W, i), _load_state(W, j), S, gas)
         i <= n_owned && _add_flux!(R, i, f)
         j <= n_owned && _sub_flux!(R, j, f)
     end

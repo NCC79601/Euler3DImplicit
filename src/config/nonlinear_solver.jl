@@ -99,7 +99,7 @@ function from_config(::Type{BacktrackingLineSearchConfig}, dict::AbstractDict)
         get(dict, "nonmonotone_window", 5), "line_search.nonmonotone_window"
     )
     max_rel_change = parse_float(get(dict, "max_rel_change", 0.5), "line_search.max_rel_change")
-    use_quadratic_model = _parse_bool(
+    use_quadratic_model = parse_bool(
         get(dict, "use_quadratic_model", true), "line_search.use_quadratic_model"
     )
     raw_sg = get(dict, "quadratic_safeguard", [0.1, 0.5])
@@ -196,7 +196,7 @@ end
 LimiterFreezingConfig() = LimiterFreezingConfig(false, 1.0e-4, 20)
 
 function LimiterFreezingConfig(dict::AbstractDict)
-    enabled = _parse_bool(get(dict, "enabled", false), "limiter_freezing.enabled")
+    enabled = parse_bool(get(dict, "enabled", false), "limiter_freezing.enabled")
     residual_threshold = parse_float(
         get(dict, "residual_threshold", 1.0e-4), "limiter_freezing.residual_threshold"
     )
@@ -223,7 +223,7 @@ end
 FirstOrderStartupConfig() = FirstOrderStartupConfig(false, 50, 1.0e-2, 50.0, 1.0)
 
 function FirstOrderStartupConfig(dict::AbstractDict)
-    enabled = _parse_bool(get(dict, "enabled", false), "first_order_startup.enabled")
+    enabled = parse_bool(get(dict, "enabled", false), "first_order_startup.enabled")
     max_iterations = parse_int(
         get(dict, "max_iterations", 50), "first_order_startup.max_iterations"
     )
@@ -236,5 +236,167 @@ function FirstOrderStartupConfig(dict::AbstractDict)
     )
     return FirstOrderStartupConfig(
         enabled, max_iterations, residual_threshold, cfl_max, cfl_after_switch
+    )
+end
+
+"""
+    NonlinearSolverConfig
+
+Settings for the outer Newton-PTC nonlinear iteration.
+"""
+struct NonlinearSolverConfig{
+    PTC <: AbstractPTCConfig,
+    LS <: AbstractLineSearchConfig,
+    LG <: AbstractPreconditionerLagging,
+    C <: AbstractConvergenceCriterion
+}
+    ptc::PTC
+    line_search::LS
+    preconditioner_lagging::LG
+    limiter_freezing::LimiterFreezingConfig
+    first_order_startup::FirstOrderStartupConfig
+    convergence_criteria::C
+    max_iterations::Int
+end
+
+function NonlinearSolverConfig(
+        ptc::PTC,
+        line_search::LS,
+        lagging::LG,
+        cc::C,
+        max_iter::Int
+) where {
+        PTC <: AbstractPTCConfig,
+        LS <: AbstractLineSearchConfig,
+        LG <: AbstractPreconditionerLagging,
+        C <: AbstractConvergenceCriterion
+}
+    return NonlinearSolverConfig(
+        ptc,
+        line_search,
+        lagging,
+        LimiterFreezingConfig(),
+        FirstOrderStartupConfig(),
+        cc,
+        max_iter
+    )
+end
+
+function NonlinearSolverConfig(
+        ptc::PTC,
+        line_search::LS,
+        lagging::LG,
+        limiter_freezing::LimiterFreezingConfig,
+        cc::C,
+        max_iter::Int
+) where {
+        PTC <: AbstractPTCConfig,
+        LS <: AbstractLineSearchConfig,
+        LG <: AbstractPreconditionerLagging,
+        C <: AbstractConvergenceCriterion
+}
+    return NonlinearSolverConfig(
+        ptc,
+        line_search,
+        lagging,
+        limiter_freezing,
+        FirstOrderStartupConfig(),
+        cc,
+        max_iter
+    )
+end
+
+function NonlinearSolverConfig(dict::AbstractDict)
+    raw_ptc = get(dict, "ptc", nothing)
+    ptc = if raw_ptc === nothing
+        cfl_init = parse_float(get(dict, "CFL_init", 0.5), "solver.nonlinear_solver.CFL_init")
+        SwitchedEvolutionRelaxationConfig(
+            cfl_init, min(0.1, cfl_init), 1.0e6, 1.0, 0.5, 10.0
+        )
+    elseif raw_ptc isa AbstractDict
+        pmethod = String(get(raw_ptc, "method", "switched_evolution_relaxation"))
+        parse_component(
+            AbstractPTCConfig,
+            pmethod,
+            raw_ptc;
+            field = "solver.nonlinear_solver.ptc.method"
+        )
+    else
+        throw(ConfigError("`solver.nonlinear_solver.ptc` must be a mapping."))
+    end
+
+    raw_ls = get(dict, "line_search", nothing)
+    line_search = if raw_ls === nothing
+        BacktrackingLineSearchConfig(1.0, 1.0e-4, 0.5, 10)
+    elseif raw_ls isa AbstractString
+        parse_component(
+            AbstractLineSearchConfig,
+            raw_ls,
+            nothing;
+            field = "solver.nonlinear_solver.line_search"
+        )
+    elseif raw_ls isa AbstractDict
+        ls_type = String(get(raw_ls, "type", get(raw_ls, "method", "backtracking")))
+        parse_component(
+            AbstractLineSearchConfig,
+            ls_type,
+            raw_ls;
+            field = "solver.nonlinear_solver.line_search"
+        )
+    else
+        throw(ConfigError("`solver.nonlinear_solver.line_search` must be a mapping or string."))
+    end
+
+    raw_lag = get(dict, "preconditioner_lagging", nothing)
+    lagging = if raw_lag === nothing ||
+                 (raw_lag isa AbstractDict && get(raw_lag, "method", nothing) === nothing)
+        NoLagging()
+    elseif raw_lag isa AbstractDict
+        lmethod = String(raw_lag["method"])
+        parse_component(
+            AbstractPreconditionerLagging,
+            lmethod,
+            raw_lag;
+            field = "solver.nonlinear_solver.preconditioner_lagging.method"
+        )
+    else
+        throw(ConfigError("`solver.nonlinear_solver.preconditioner_lagging` must be a mapping."))
+    end
+
+    raw_cc = require_key(dict, "convergence_criteria", "solver.nonlinear_solver")
+    cmethod = String(
+        require_key(raw_cc, "method", "solver.nonlinear_solver.convergence_criteria")
+    )
+    cc = parse_component(
+        AbstractConvergenceCriterion,
+        cmethod,
+        raw_cc;
+        field = "solver.nonlinear_solver.convergence_criteria.method"
+    )
+
+    raw_freeze = get(dict, "limiter_freezing", nothing)
+    limiter_freezing = if raw_freeze === nothing
+        LimiterFreezingConfig()
+    elseif raw_freeze isa AbstractDict
+        LimiterFreezingConfig(raw_freeze)
+    else
+        throw(ConfigError("`solver.nonlinear_solver.limiter_freezing` must be a mapping."))
+    end
+
+    raw_startup = get(dict, "first_order_startup", nothing)
+    first_order_startup = if raw_startup === nothing
+        FirstOrderStartupConfig()
+    elseif raw_startup isa AbstractDict
+        FirstOrderStartupConfig(raw_startup)
+    else
+        throw(ConfigError("`solver.nonlinear_solver.first_order_startup` must be a mapping."))
+    end
+
+    max_iter = parse_int(
+        get(dict, "max_iterations", 1000),
+        "solver.nonlinear_solver.max_iterations"
+    )
+    return NonlinearSolverConfig(
+        ptc, line_search, lagging, limiter_freezing, first_order_startup, cc, max_iter
     )
 end

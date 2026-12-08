@@ -1,115 +1,4 @@
 """
-    NonlinearHistoryEntry
-
-Per-iteration convergence and memory telemetry recorded by [`ResidualLogger`](@ref) and
-returned inside [`NonlinearSolveResult`](@ref).
-"""
-struct NonlinearHistoryEntry
-    iter::Int
-    cfl::Float64
-    norm_R::Float64
-    rel_R::Float64
-    eq_norms::SVector{5, Float64}
-    eq_rel::SVector{5, Float64}
-    α::Float64
-    gmres_iters::Int
-    jvp_evals::Int
-    pc_rebuilt::Bool
-    limiter_frozen::Bool
-    wall_time_s::Float64
-    step_time_s::Float64
-    rss_max_mib::Float64
-    rss_total_mib::Float64
-    heap_total_mib::Float64
-end
-
-"""
-    NonlinearSolveResult
-
-Summary returned by [`solve_steady!`](@ref).
-"""
-struct NonlinearSolveResult
-    converged::Bool
-    n_iters::Int
-    final_cfl::Float64
-    norm_R0::Float64
-    eq_ref_scales::SVector{5, Float64}
-    final_norm_R::Float64
-    final_rel_R::Float64
-    final_eq_norms::SVector{5, Float64}
-    total_gmres_iters::Int
-    total_jvp_evals::Int
-    total_pc_rebuilds::Int
-    wall_time_s::Float64
-    peak_rss_max_mib::Float64
-    peak_rss_total_mib::Float64
-    history::Vector{NonlinearHistoryEntry}
-    status::Symbol
-    termination_reason::String
-end
-
-function NonlinearSolveResult(
-        converged::Bool,
-        n_iters::Int,
-        final_cfl::Float64,
-        norm_R0::Float64,
-        eq_ref_scales::SVector{5, Float64},
-        final_norm_R::Float64,
-        final_rel_R::Float64,
-        final_eq_norms::SVector{5, Float64},
-        total_gmres_iters::Int,
-        total_jvp_evals::Int,
-        total_pc_rebuilds::Int,
-        wall_time_s::Float64,
-        peak_rss_max_mib::Float64,
-        peak_rss_total_mib::Float64,
-        history::Vector{NonlinearHistoryEntry}
-)
-    status = converged ? :converged : :max_iterations
-    reason = converged ? "Converged" : "Stopped"
-    return NonlinearSolveResult(
-        converged,
-        n_iters,
-        final_cfl,
-        norm_R0,
-        eq_ref_scales,
-        final_norm_R,
-        final_rel_R,
-        final_eq_norms,
-        total_gmres_iters,
-        total_jvp_evals,
-        total_pc_rebuilds,
-        wall_time_s,
-        peak_rss_max_mib,
-        peak_rss_total_mib,
-        history,
-        status,
-        reason
-    )
-end
-
-"""
-    compute_eq_ref_scales(eq_norms0::SVector{5, Float64}, norm_R0::Float64) -> SVector{5, Float64}
-
-Compute well-scaled per-equation normalization denominators using the vector momentum norm
-`||R_mom,0||_2` for `(ρu, ρv, ρw)` and a `1e-2 * ||R_0||_2` floor to avoid artificial
-blow-up from near-zero initial components.
-"""
-function compute_eq_ref_scales(
-        eq_norms0::SVector{5, Float64}, norm_R0::Float64
-)::SVector{5, Float64}
-    mom0 = hypot(eq_norms0[2], eq_norms0[3], eq_norms0[4])
-    floor_val = max(1.0e-2 * norm_R0, 1.0e-30)
-    return SVector{5, Float64}(
-        max(eq_norms0[1], floor_val),
-        max(mom0, floor_val),
-        max(mom0, floor_val),
-        max(mom0, floor_val),
-        max(eq_norms0[5], floor_val)
-    )
-end
-
-"""
     query_memory_mib(comm::MPI.Comm = MPI.COMM_NULL) -> NamedTuple
 
 Query process peak RSS and Julia live heap bytes in MiB, reduced across MPI ranks.
@@ -127,13 +16,13 @@ function query_memory_mib(comm::MPI.Comm = MPI.COMM_NULL)
 end
 
 """
-    ResidualLogger
+    SolverLogger
 
 Rank-0 convergence logger producing structured terminal/file logs (`solver.log`), full
 raw & normalized CSV history (`residuals.csv`), metadata (`run_meta.json`), and terminal
 Unicode Braille convergence plots.
 """
-mutable struct ResidualLogger
+mutable struct SolverLogger
     is_root::Bool
     out_cfg::OutputConfig
     case_name::String
@@ -147,7 +36,7 @@ mutable struct ResidualLogger
     history::Vector{NonlinearHistoryEntry}
 end
 
-function ResidualLogger(
+function SolverLogger(
         cfg::SimulationConfig,
         comm::MPI.Comm = MPI.COMM_NULL;
         print_stdout::Bool = true
@@ -181,7 +70,7 @@ function ResidualLogger(
     lim_str = string(config_name(typeof(cfg.physics.limiter)))
     meta_extra = "\"ptc\":\"$ptc_str\",\"lagging\":\"$lag_str\",\"limiter\":\"$lim_str\""
 
-    return ResidualLogger(
+    return SolverLogger(
         is_root,
         out_cfg,
         cfg.metadata.name,
@@ -196,7 +85,7 @@ function ResidualLogger(
     )
 end
 
-function _emit_line(logger::ResidualLogger, msg::String)
+function _emit_line(logger::SolverLogger, msg::String)
     if logger.print_stdout
         println(msg)
         flush(stdout)
@@ -208,7 +97,7 @@ function _emit_line(logger::ResidualLogger, msg::String)
     return nothing
 end
 
-function log_info!(logger::ResidualLogger, msg::AbstractString)
+function log_info!(logger::SolverLogger, msg::AbstractString)
     logger.is_root || return nothing
     if logger.print_stdout
         flush(stdout)
@@ -222,7 +111,7 @@ function log_info!(logger::ResidualLogger, msg::AbstractString)
     return nothing
 end
 
-function log_warn!(logger::ResidualLogger, msg::AbstractString)
+function log_warn!(logger::SolverLogger, msg::AbstractString)
     logger.is_root || return nothing
     if logger.print_stdout
         flush(stdout)
@@ -239,7 +128,7 @@ end
 const _TABLE_HEADER = " Iter |     CFL    |  ||R||_2   |  Rel ||R|| |  alpha  | GMRES |  JVP  | PC | RSS(MB) |  Time(s) | Step(s)"
 const _TABLE_SEP = repeat("-", length(_TABLE_HEADER) + 1)
 
-function _print_table_header!(logger::ResidualLogger)
+function _print_table_header!(logger::SolverLogger)
     _emit_line(logger, _TABLE_SEP)
     _emit_line(logger, _TABLE_HEADER)
     _emit_line(logger, _TABLE_SEP)
@@ -250,7 +139,7 @@ const _ADJ_TABLE_HEADER = " GMRES |     ||r||_2    |   Rel ||r||  |  PTC |     C
 const _ADJ_TABLE_SEP = repeat("-", length(_ADJ_TABLE_HEADER) + 1)
 
 function log_adjoint_header!(
-        logger::ResidualLogger,
+        logger::SolverLogger,
         obj_name::AbstractString,
         obj_idx::Int,
         n_objs::Int
@@ -264,7 +153,7 @@ function log_adjoint_header!(
 end
 
 function log_adjoint_iter!(
-        logger::ResidualLogger,
+        logger::SolverLogger,
         iter::Int,
         abs_res::Float64,
         rel_res::Float64,
@@ -280,14 +169,14 @@ function log_adjoint_iter!(
     return nothing
 end
 
-function log_adjoint_footer!(logger::ResidualLogger)
+function log_adjoint_footer!(logger::SolverLogger)
     logger.is_root || return nothing
     _emit_line(logger, _ADJ_TABLE_SEP)
     return nothing
 end
 
 function _write_run_meta(
-        logger::ResidualLogger,
+        logger::SolverLogger,
         status::String,
         last_e::Union{Nothing, NonlinearHistoryEntry} = nothing
 )
@@ -316,7 +205,7 @@ function _write_run_meta(
     return nothing
 end
 
-function log_header!(logger::ResidualLogger, n_ranks::Int, n_dofs::Int)
+function log_header!(logger::SolverLogger, n_ranks::Int, n_dofs::Int)
     logger.n_ranks = n_ranks
     logger.n_dofs = n_dofs
     logger.is_root || return nothing
@@ -331,7 +220,7 @@ function log_header!(logger::ResidualLogger, n_ranks::Int, n_dofs::Int)
 end
 
 function log_step!(
-        logger::ResidualLogger,
+        logger::SolverLogger,
         entry::NonlinearHistoryEntry;
         force_print::Bool = false
 )
@@ -396,7 +285,7 @@ function log_step!(
     return nothing
 end
 
-function finalize_logger!(logger::ResidualLogger, result::NonlinearSolveResult)
+function finalize_logger!(logger::SolverLogger, result::NonlinearSolveResult)
     logger.is_root || return nothing
     status_label, meta_status = if result.status == :converged || result.converged
         "Finished (CONVERGED)", "CONVERGED"
@@ -448,11 +337,11 @@ function finalize_logger!(logger::ResidualLogger, result::NonlinearSolveResult)
 end
 
 """
-    close_logger!(logger::ResidualLogger)
+    close_logger!(logger::SolverLogger)
 
 Flush and close all remaining file streams (`log_io`, `csv_io`) held by `logger`.
 """
-function close_logger!(logger::ResidualLogger)
+function close_logger!(logger::SolverLogger)
     logger.log_io !== nothing && close(logger.log_io)
     logger.csv_io !== nothing && close(logger.csv_io)
     logger.log_io = nothing

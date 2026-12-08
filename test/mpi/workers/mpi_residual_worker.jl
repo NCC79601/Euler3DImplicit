@@ -1,5 +1,7 @@
 using Euler3DImplicit
-using Euler3DImplicit: MPI, SVector
+using Euler3DImplicit: MPI, SVector, build_local_distributed_mesh, compute_residual_1st!,
+                       compute_residual_2nd!, extract_partition_submeshes,
+                       match_periodic_interfaces, partition_mesh
 
 function _eval_and_check(cfg::SimulationConfig, comm::MPI.Comm, mode_tag::String)
     rank = MPI.Comm_rank(comm)

@@ -1,6 +1,6 @@
 using Test
 using Euler3DImplicit
-using Euler3DImplicit: MPI
+using Euler3DImplicit: MPI, n_cells
 
 MPI.Init()
 comm = MPI.COMM_WORLD
@@ -15,7 +15,7 @@ cfg = load_config(cfg_path)
 tmp_dir = rank == 0 ? mktempdir() : ""
 tmp_dir = MPI.bcast(tmp_dir, 0, comm)
 
-sim = run_simulation(cfg, comm; print_stdout = false, output_dir = tmp_dir)
+sim = solve(cfg, comm; print_stdout = false, output_dir = tmp_dir)
 bi = compute_boundary_integrals(sim.U, sim.disc, comm)
 _, local_cells = Euler3DImplicit._collect_local_physical_cells(sim.dmesh)
 total_cells = MPI.Allreduce(length(local_cells), +, comm)
@@ -46,7 +46,7 @@ if rank == 0
     @test isfile(joinpath(tmp_dir, "residuals.csv"))
     @test isfile(joinpath(tmp_dir, "run_meta.json"))
 
-    sim_serial = run_simulation(
+    sim_serial = solve(
         cfg, MPI.COMM_NULL; print_stdout = false, output_dir = joinpath(tmp_dir, "serial_ref")
     )
     g_U_ser = gather_owned_field(sim_serial.U, sim_serial.dmesh, MPI.COMM_NULL)

@@ -1,8 +1,8 @@
 """
     Euler3DImplicit
 
-Pure-Julia 3D unstructured median-dual Euler JFNK implicit solver with MPI parallelism
-and Enzyme.jl automatic differentiation readiness.
+Pure-Julia 3D unstructured median-dual Euler JFNK implicit solver with MPI parallelism,
+physical monitor aggregation, and `Enzyme.jl` discrete adjoint differentiation.
 """
 module Euler3DImplicit
 
@@ -23,47 +23,58 @@ using SymRCM: symrcm
 using WriteVTK: MeshCell, VTKCellTypes, pvtk_grid, vtk_grid
 using YAML: YAML
 
+# 1. Abstract extension interfaces
 include("abstract_types.jl")
+
+# 2. Configuration schema, self-discovery registry, and YAML loader
 include("config/registry.jl")
 include("config/mesh.jl")
 include("config/bc.jl")
 include("config/physics.jl")
 include("config/monitors.jl")
 include("config/output.jl")
+include("config/linear_solver.jl")
 include("config/nonlinear_solver.jl")
+include("config/adjoint_solver.jl")
 include("config/solver.jl")
 include("config/loader.jl")
+
+# 3. Unstructured mesh types, readers, periodic matching, geometry, and partitioning
 include("mesh/types.jl")
-include("mesh/io/abstract_reader.jl")
-include("mesh/io/star_cgns.jl")
+include("mesh/readers/abstract_reader.jl")
+include("mesh/readers/star_cgns.jl")
 include("mesh/periodic.jl")
 include("mesh/geometry.jl")
-include("mesh/io/vtk_writer.jl")
 include("mesh/partition/metis_partition.jl")
 include("mesh/partition/halo.jl")
 include("mesh/partition/rcmk.jl")
-include("parallel/comm.jl")
 include("mesh/partition/distribute.jl")
+
+# 4. MPI halo communication and AD EnzymeRules
+include("parallel/comm.jl")
+include("parallel/enzyme_rules/halo.jl")
+include("parallel/enzyme_rules/reductions.jl")
+
+# 5. Ideal gas physics, nondimensionalization, Riemann fluxes, and boundary conditions
 include("physics/eos.jl")
 include("physics/nondim.jl")
 include("physics/riemann/hllc.jl")
 include("physics/bc/boundary_patch.jl")
 include("physics/bc/dispatch.jl")
-include("physics/bc/slip_wall.jl")
 include("physics/bc/inlet.jl")
 include("physics/bc/supersonic_inlet.jl")
 include("physics/bc/outlet.jl")
+include("physics/bc/slip_wall.jl")
 include("physics/bc/farfield.jl")
+
+# 6. Spatial discretization: WLSQ gradients, slope limiters, and residual kernels
 include("discretization/wlsq.jl")
 include("discretization/limiters/interface.jl")
 include("discretization/limiters/nishikawa_r3.jl")
 include("discretization/limiters/venkatakrishnan.jl")
 include("discretization/residual.jl")
-include("mesh/io/solution_vtk.jl")
-include("nonlinear_solver/ptc.jl")
-include("nonlinear_solver/cfl.jl")
-include("nonlinear_solver/globalization.jl")
-include("parallel/enzyme_rules.jl")
+
+# 7. Linear solver: block sparse operators, Block-ILU(0), Enzyme JVP, and Krylov GMRES
 include("linear_solver/types/block_csr.jl")
 include("linear_solver/types/mpi_vector.jl")
 include("linear_solver/jacobian/assemble.jl")
@@ -76,14 +87,28 @@ include("linear_solver/jacobian/bc/slip_wall.jl")
 include("linear_solver/preconditioners/block_ilu0.jl")
 include("linear_solver/jvp_operator.jl")
 include("linear_solver/backends/krylov_gmres.jl")
+
+# 8. Physical monitors and boundary integral post-processing
+include("monitors/types.jl")
 include("monitors/fields.jl")
 include("monitors/resolve.jl")
-include("monitors/surface.jl")
-include("monitors/volume.jl")
+include("monitors/evaluators/common.jl")
+include("monitors/evaluators/surface.jl")
+include("monitors/evaluators/volume.jl")
+include("monitors/evaluators/composite.jl")
+include("monitors/integrals.jl")
 include("monitors/manager.jl")
-include("utils/logger.jl")
-include("utils/braille_plot.jl")
+
+# 9. Nonlinear solver types, terminal/file logging, and Newton-PTC solver
+include("nonlinear_solver/types.jl")
+include("logging/braille_plot.jl")
+include("logging/logger.jl")
+include("nonlinear_solver/ptc.jl")
+include("nonlinear_solver/globalization.jl")
+include("nonlinear_solver/strategies.jl")
 include("nonlinear_solver/newton_ptc.jl")
+
+# 10. Discrete adjoint solver (JRRA Martins implicit-function formulation)
 include("adjoint_solver/types.jl")
 include("adjoint_solver/differentiation/geometry_topo.jl")
 include("adjoint_solver/differentiation/geometry_eval.jl")
@@ -93,8 +118,15 @@ include("adjoint_solver/linear_solve.jl")
 include("adjoint_solver/sensitivity.jl")
 include("adjoint_solver/verify.jl")
 include("adjoint_solver/solve.jl")
-include("adjoint_solver/export.jl")
-include("nonlinear_solver/driver.jl")
+
+# 11. VTK, PVTU, and sensitivity export
+include("io/vtk_common.jl")
+include("io/mesh_vtk.jl")
+include("io/solution_vtk.jl")
+include("io/adjoint_export.jl")
+
+# 12. Top-level end-to-end solver driver
+include("solve.jl")
 
 # Abstract extension interfaces
 export AbstractMeshReader,
@@ -115,7 +147,7 @@ export AbstractMeshReader,
        AbstractFieldQuantity,
        AbstractMonitorConfig
 
-# Configuration API
+# Configuration API and self-discovery traits
 export ConfigError,
        SimulationConfig,
        MetadataConfig,
@@ -144,17 +176,22 @@ export ConfigError,
        ParallelConfig,
        LinearSolverConfig,
        NonlinearSolverConfig,
+       AdjointSolverConfig,
        JuliaNativeBackend,
        ILUPreconditionerConfig,
        ConstRelativeResidualDrop,
        EisenstatWalkerCriterion,
-       AdaptiveLagging,
-       LimiterFreezingConfig,
-       FirstOrderStartupConfig,
        SwitchedEvolutionRelaxationConfig,
        BacktrackingLineSearchConfig,
        NoLagging,
        FixedIntervalLagging,
+       AdaptiveLagging,
+       LimiterFreezingConfig,
+       FirstOrderStartupConfig,
+       SurfaceMonitorConfig,
+       VolumeMonitorConfig,
+       CompositeMonitorConfig,
+       has_adjoint_monitors,
        config_name,
        from_config,
        available_types,
@@ -162,64 +199,8 @@ export ConfigError,
        load_config,
        validate_config
 
-# Mesh types, readers, periodic matching, median-dual geometry, and VTK export
-export CGNS_TRI_3,
-       CGNS_QUAD_4,
-       CGNS_TETRA_4,
-       CGNS_PYRA_5,
-       CGNS_PENTA_6,
-       CGNS_HEXA_8,
-       CGNS_MIXED,
-       BoundaryPatch,
-       RawMesh,
-       PeriodicMapping,
-       DualTopology,
-       DualGeometry,
-       n_nodes,
-       n_cells,
-       n_faces,
-       n_edges,
-       node_coord,
-       cell_vertices,
-       patch_face_vertices,
-       patch_unique_vertices,
-       read_mesh,
-       match_translational_periodic,
-       match_periodic_interfaces,
-       compute_median_dual,
-       compute_gcl_residuals,
-       export_mesh_vtk,
-       export_patches_vtk
-
-# Partitioning, halo plan, RCMK reordering, and MPI distribution
-export PeriodicReduction,
-       HaloPlan,
-       PartitionSubmesh,
-       DistributedMesh,
-       build_periodic_reduction,
-       build_contracted_adjacency,
-       partition_mesh,
-       extract_partition_submeshes,
-       matrix_bandwidth,
-       reorder_local_rcmk,
-       build_local_distributed_mesh,
-       distribute_mesh,
-       gather_owned_field,
-       halo_exchange!,
-       halo_accumulate!
-
-# Physics, nondimensionalization, discretization, and residual kernels
-export GasProperties,
-       ReferenceScales,
-       BoundaryPatchData,
-       WLSQOperators,
-       ResidualWorkspace,
-       SpatialDiscretization,
-       AdjointSolverConfig,
-       SurfaceMonitorConfig,
-       VolumeMonitorConfig,
-       CompositeMonitorConfig,
-       DensityField,
+# Monitor field quantities and manager
+export DensityField,
        PressureField,
        TemperatureField,
        MachField,
@@ -234,95 +215,53 @@ export GasProperties,
        VelocityZField,
        VelocityMagField,
        NormalVelocityField,
-       ResolvedSurfaceMonitor,
-       ResolvedVolumeMonitor,
-       ResolvedCompositeMonitor,
        MonitorManager,
-       has_adjoint_monitors,
-       parse_monitors,
        evaluate_field,
        field_reference_scale,
        field_unit,
-       resolve_monitors,
-       evaluate_monitor,
-       evaluate_monitors,
-       record_monitors!,
-       latest_monitor_values,
-       pressure,
-       sound_speed,
-       total_energy,
-       total_enthalpy,
-       conservative_to_primitive,
-       primitive_to_conservative,
-       conservative_to_primitive!,
-       primitive_to_conservative!,
-       nondim_gas,
-       compute_reference_scales,
-       nondimensionalize_geometry,
-       nondim_primitive,
-       redim_primitive,
-       nondim_conservative,
-       redim_conservative,
-       initialize_flow!,
-       convective_flux,
-       compute_flux,
-       build_boundary_conditions,
-       build_wlsq_operators,
-       compute_gradients!,
-       limiter_phi,
-       compute_limiters!,
-       build_spatial_discretization,
-       compute_residual_1st!,
-       compute_residual_2nd!,
-       compute_residual!,
-       compute_local_timestep!,
-       BlockCSRMatrix,
-       BlockILU0Preconditioner,
-       MPIVector,
-       KrylovGmresWorkspace,
-       JFNKLinearOperator,
+       latest_monitor_values
+
+# Core mesh, parallel, physics, discretization, solver, and IO public API
+export RawMesh,
+       BoundaryPatch,
+       PeriodicMapping,
+       DualTopology,
+       DualGeometry,
+       HaloPlan,
+       DistributedMesh,
+       GasProperties,
+       ReferenceScales,
+       SpatialDiscretization,
+       ResidualWorkspace,
+       SolverLogger,
        LinearSolveResult,
-       build_block_csr_pattern,
-       zero_blocks!,
-       block_matvec!,
-       transpose_block_csr!,
-       transpose_block_csr,
-       assemble_jacobian_1st!,
-       factorize!,
-       compute_jvp!,
-       compute_forcing_term,
-       solve_linear_system!,
-       initial_cfl,
-       update_cfl,
-       shrink_cfl,
-       LineSearchResult,
-       compute_residual_norms,
-       check_state_positivity,
-       check_state_update,
-       line_search!,
        NonlinearHistoryEntry,
        NonlinearSolveResult,
-       ResidualLogger,
-       close_logger!,
-       compute_eq_ref_scales,
-       query_memory_mib,
-       render_braille_residual_plot,
-       solve_steady!,
-       GeometryDiffTopology,
-       BCParamMeta,
-       BCParamPack,
-       AdjointLinearOperator,
        AdjointObjectiveResult,
-       build_geometry_diff_topology,
-       recompute_geometry_and_wlsq!,
-       extract_bc_params,
-       compute_vjp!,
+       read_mesh,
+       distribute_mesh,
+       gather_owned_field,
+       halo_exchange!,
+       halo_accumulate!,
+       build_spatial_discretization,
+       initialize_flow!,
+       pressure,
+       sound_speed,
+       conservative_to_primitive,
+       primitive_to_conservative,
+       compute_flux,
+       limiter_phi,
+       compute_residual!,
+       close_logger!,
+       solve_steady!,
        solve_adjoints!,
        verify_adjoint_forward_ad,
+       compute_boundary_integrals,
+       export_mesh_vtk,
+       export_patches_vtk,
+       export_solution_vtk,
        export_adjoint_vtk,
        export_adjoint_sensitivities,
-       compute_boundary_integrals,
-       run_simulation,
-       export_solution_vtk
+       solve
 
 end # module Euler3DImplicit

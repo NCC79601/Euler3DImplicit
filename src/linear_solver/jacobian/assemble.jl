@@ -14,16 +14,6 @@ end
     return hcat(cols[1], cols[2], cols[3], cols[4], cols[5])
 end
 
-@inline function _load_U(U::AbstractMatrix{T}, node::Int)::SVector{5, T} where {T}
-    @inbounds return SVector{5, T}(
-        U[1, node],
-        U[2, node],
-        U[3, node],
-        U[4, node],
-        U[5, node]
-    )
-end
-
 @inline function _edge_flux_from_U(
         U_L::SVector{5, T},
         U_R::SVector{5, T},
@@ -80,8 +70,8 @@ function assemble_jacobian_1st!(
     @inbounds for e in 1:(disc.n_active_edges)
         i = topo.edge_i[e]
         j = topo.edge_j[e]
-        Ui = _load_U(U, i)
-        Uj = _load_U(U, j)
+        Ui = _load_state(U, i)
+        Uj = _load_state(U, j)
         S = SVector{3, T}(edge_normals[1, e], edge_normals[2, e], edge_normals[3, e])
 
         if i <= n_owned

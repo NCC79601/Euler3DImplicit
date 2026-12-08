@@ -9,10 +9,6 @@
     return nothing
 end
 
-@inline function _node_W(W::AbstractMatrix{T}, i::Int)::SVector{5, T} where {T}
-    @inbounds return SVector{5, T}(W[1, i], W[2, i], W[3, i], W[4, i], W[5, i])
-end
-
 @inline function _freestream_primitive_state(
         mach::Float64,
         p::Float64,
@@ -90,4 +86,16 @@ end
     _apply_bc!(R, W, pdata, bc, flux, gas, n_owned, comm)
     _apply_bcs!(R, W, Base.tail(bcs), flux, gas, n_owned, comm)
     return nothing
+end
+
+@inline function _bc_discrete_mass_flux(
+        Wi::SVector{5, T},
+        S_nd::SVector{3, T},
+        ::SVector{3, T},
+        ::Nothing,
+        ::AbstractFlux,
+        ::GasProperties,
+        ::T
+)::T where {T}
+    return Wi[1] * (Wi[2] * S_nd[1] + Wi[3] * S_nd[2] + Wi[4] * S_nd[3])
 end

@@ -1,6 +1,7 @@
 using Test
 using Euler3DImplicit
-using Euler3DImplicit: MPI, MPIVector, JFNKLinearOperator, compute_jvp!, dot, norm
+using Euler3DImplicit: AdjointLinearOperator, JFNKLinearOperator, MPI, MPIVector,
+                       compute_jvp!, compute_vjp!, dot, norm, parse_monitors
 
 function _make_mpi_adjoint_cfg(out_dir::AbstractString)
     base_cfg = load_config(
@@ -122,7 +123,7 @@ function run_adjoint_worker()
         tmp_dir = MPI.bcast(tmp_dir, 0, comm)
         cfg = _make_mpi_adjoint_cfg(tmp_dir)
 
-        sim = run_simulation(cfg, comm; print_stdout = false)
+        sim = solve(cfg, comm; print_stdout = false)
         @assert sim.result.converged "MPI primal failed to converge on rank $rank"
         @assert length(sim.adjoint) == 3
 
@@ -176,7 +177,7 @@ function run_adjoint_worker()
             @assert isfile(joinpath(tmp_dir, "adjoint_history.csv"))
 
             cfg_ser = _make_mpi_adjoint_cfg(joinpath(tmp_dir, "serial_ref"))
-            sim_ser = run_simulation(cfg_ser, MPI.COMM_NULL; print_stdout = false)
+            sim_ser = solve(cfg_ser, MPI.COMM_NULL; print_stdout = false)
             @assert sim_ser.result.converged
             @assert length(sim_ser.adjoint) == length(sim.adjoint)
 

@@ -16,30 +16,6 @@
     return compute_flux(flux, W_i, W_b, S, gas)
 end
 
-function _outlet_mean_pressure_from_U(
-        U::AbstractMatrix{T},
-        pdata::BoundaryPatchData{T},
-        gas::GasProperties,
-        comm::MPI.Comm
-)::T where {T}
-    p_area_loc = zero(T)
-    area_loc = zero(T)
-    @inbounds for k in eachindex(pdata.owned_nodes)
-        i = pdata.owned_nodes[k]
-        area = hypot(
-            pdata.owned_normals[1, k],
-            pdata.owned_normals[2, k],
-            pdata.owned_normals[3, k]
-        )
-        p_i = pressure(_load_U(U, i), gas)
-        p_area_loc += p_i * area
-        area_loc += area
-    end
-    p_area_glob = _mpi_sum(p_area_loc, comm)
-    area_glob = _mpi_sum(area_loc, comm)
-    return area_glob > zero(T) ? p_area_glob / area_glob : zero(T)
-end
-
 function _assemble_bc_jac!(
         M::BlockCSRMatrix{T},
         U::AbstractMatrix{T},

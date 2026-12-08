@@ -1,9 +1,11 @@
 using Test
 using Euler3DImplicit
-using Euler3DImplicit: MPI, dot, norm, YAML, build_block_csr_pattern,
-                       assemble_jacobian_1st!, JFNKLinearOperator, compute_jvp!,
-                       BlockILU0Preconditioner, factorize!, _build_adjoint_diff_workspace,
-                       latest_monitor_values
+using Euler3DImplicit: AdjointLinearOperator, BlockILU0Preconditioner,
+                       GeometryDiffTopology, JFNKLinearOperator, MPI,
+                       _build_adjoint_diff_workspace, assemble_jacobian_1st!,
+                       build_block_csr_pattern, compute_jvp!, compute_vjp!, dot,
+                       factorize!, latest_monitor_values, norm, parse_monitors,
+                       recompute_geometry_and_wlsq!, transpose_block_csr, YAML
 
 function _make_adjoint_test_config(
         out_dir::AbstractString;
@@ -141,7 +143,7 @@ end
 @testset "Discrete Adjoint: Geometry, Transpose, VJP, Forward-AD & FD" begin
     mktempdir() do tmpdir
         cfg_main = _make_adjoint_test_config(joinpath(tmpdir, "main"); steady_tol = 1.0e-12)
-        sim = run_simulation(cfg_main, MPI.COMM_NULL; print_stdout = false)
+        sim = solve(cfg_main, MPI.COMM_NULL; print_stdout = false)
         dmesh = sim.dmesh
         disc = sim.disc
         U = sim.U
@@ -306,8 +308,8 @@ end
                 joinpath(tmpdir, "fdm"); p_out = 80.0e3 - dp, steady_tol = 1.0e-12,
                 export_vtk = false, include_ks = false
             )
-            simp = run_simulation(cfg_p, MPI.COMM_NULL; print_stdout = false)
-            simm = run_simulation(cfg_m, MPI.COMM_NULL; print_stdout = false)
+            simp = solve(cfg_p, MPI.COMM_NULL; print_stdout = false)
+            simm = solve(cfg_m, MPI.COMM_NULL; print_stdout = false)
             @test simp.result.converged && simm.result.converged
             vp = latest_monitor_values(simp.monitors)
             vm = latest_monitor_values(simm.monitors)
@@ -332,7 +334,7 @@ end
                 export_vtk = false,
                 include_ks = false
             )
-            sim_avg = run_simulation(cfg_avg, MPI.COMM_NULL; print_stdout = false)
+            sim_avg = solve(cfg_avg, MPI.COMM_NULL; print_stdout = false)
             @test sim_avg.result.converged
             ws_avg = ResidualWorkspace(sim_avg.dmesh)
             dX_dir = zeros(Float64, 3, sim_avg.dmesh.n_local)

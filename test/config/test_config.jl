@@ -1,5 +1,5 @@
 using Test
-using Euler3DImplicit: SVector
+using Euler3DImplicit: SVector, parse_monitors
 
 # Define a dummy subtype in test scope to verify automatic subtype discovery.
 struct DummyTestLimiter <: AbstractLimiter

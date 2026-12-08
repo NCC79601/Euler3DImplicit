@@ -1,13 +1,3 @@
-@inline function _vtk_cell_type(etype::UInt8)
-    etype == CGNS_TRI_3 && return VTKCellTypes.VTK_TRIANGLE
-    etype == CGNS_QUAD_4 && return VTKCellTypes.VTK_QUAD
-    etype == CGNS_TETRA_4 && return VTKCellTypes.VTK_TETRA
-    etype == CGNS_PYRA_5 && return VTKCellTypes.VTK_PYRAMID
-    etype == CGNS_PENTA_6 && return VTKCellTypes.VTK_WEDGE
-    etype == CGNS_HEXA_8 && return VTKCellTypes.VTK_HEXAHEDRON
-    error("Unsupported CGNS element code $(Int(etype)) for VTK export.")
-end
-
 """
     export_mesh_vtk(
         prefix::AbstractString,
@@ -78,7 +68,9 @@ function export_patches_vtk(prefix::AbstractString, mesh::RawMesh)::Vector{Strin
     for (pid, pname) in enumerate(patch_names)
         patch = mesh.patches[pname]
         for f in 1:n_faces(patch)
-            cells[idx] = MeshCell(_vtk_cell_type(patch.face_types[f]), collect(patch_face_vertices(patch, f)))
+            cells[idx] = MeshCell(
+                _vtk_cell_type(patch.face_types[f]), collect(patch_face_vertices(patch, f))
+            )
             patch_ids[idx] = Int32(pid)
             idx += 1
         end

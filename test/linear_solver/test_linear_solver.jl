@@ -1,5 +1,12 @@
 using Test
-using Euler3DImplicit: MPI, SVector, SMatrix, dot, ldiv!, norm
+using Euler3DImplicit: BlockILU0Preconditioner, CGNS_TETRA_4, CGNS_TRI_3,
+                       JFNKLinearOperator, KrylovGmresWorkspace, MPI, SMatrix, SVector,
+                       assemble_jacobian_1st!, block_matvec!, build_block_csr_pattern,
+                       build_local_distributed_mesh, compute_forcing_term, compute_jvp!,
+                       compute_local_timestep!, compute_residual_1st!,
+                       compute_residual_2nd!, dot, extract_partition_submeshes, factorize!,
+                       ldiv!, match_periodic_interfaces, norm, partition_mesh,
+                       solve_linear_system!
 
 function _make_single_tet_raw()
     coords = [0.0 1.0 0.0 0.0
