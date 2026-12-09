@@ -1,5 +1,8 @@
 using Documenter
+using DocumenterCitations
 using Euler3DImplicit
+
+bib = CitationBibliography("src/refs.bib"; style = :numeric)
 
 DocMeta.setdocmeta!(
     Euler3DImplicit,
@@ -42,8 +45,10 @@ makedocs(
         "Developer Guide" => [
             "Architecture & AD Invariants" => "dev/architecture.md",
             "Testing & Coverage" => "dev/testing_and_coverage.md"
-        ]
-    ]
+        ],
+        "References" => "references.md"
+    ],
+    plugins = [bib]
 )
 
 deploydocs(
