@@ -8,13 +8,13 @@ All solver outputs are written on MPI rank 0 to `output.directory` (with distrib
 | :--- | :--- | :--- |
 | `solver.log` | Always (when `output.log_file != ""`) | Setup telemetry, primal Newton-PTC table, Braille convergence curve, VTK status, and 1-line start/finish pointers to `adjoint_solver.log`. |
 | `adjoint_solver.log` | Discrete adjoint runs (`adjoint: true`) | Exclusive detailed log of all adjoint objectives: GMRES / Adjoint-PTC progress tables, per-objective summary, Braille curves, and export notices (not duplicated in `solver.log`). |
-| `solver_history.csv` | Always (when `output.history_file != ""`) | Full per-iteration primal residual, equation-wise norms, CFL, line-search step ``\alpha``, GMRES/JVP counts, memory, and timing telemetry. |
+| `solver_history.csv` | Always (when `output.history_file != ""`) | Full per-iteration primal residual, equation-wise norms, CFL, line-search step $\alpha$, GMRES/JVP counts, memory, and timing telemetry. |
 | `solver_meta.yml` | Always during/after `solve_steady!` | Atomically updated YAML run metadata (`status`, `n_ranks`, `global_DOFs`, `ptc`, `lagging`, `limiter`, `iter`, `rel_R`, `wall_time_s`, `rss_total_mib`). |
 | `monitor_history.csv` | Configured monitors with `output: true` | Per-iteration SI physical values for all output-enabled monitors. |
 | `monitors.yml` | Any configured `monitors:` | Final converged/stopped SI value, derived unit, type, category, and flags (`output`, `adjoint`) for every monitor (including `output: false`). |
 | `adjoint_history.csv` | Discrete adjoint runs | Per-objective GMRES / Adjoint-PTC residual history (`objective,iter,abs_residual,rel_residual,ptc_step,cfl,wall_time_s`). |
 | `adjoint_meta.yml` | Discrete adjoint runs | Atomically updated YAML metadata for the adjoint stage (`status`: `Running`/`CONVERGED`/`PARTIAL`/`FAILED`, `n_objectives`, `n_converged`, `total_gmres_iters`, per-objective summary). |
-| `adjoint_derivatives.yml` & `.csv` | Discrete adjoint runs (`derivative_file != ""`) | Scalar non-geometric boundary-condition total derivatives ``\mathrm{d}J/\mathrm{d}\boldsymbol{\alpha}_{\mathrm{bc}}`` in physical units. |
+| `adjoint_derivatives.yml` & `.csv` | Discrete adjoint runs (`derivative_file != ""`) | Scalar non-geometric boundary-condition total derivatives $\mathrm{d}J/\mathrm{d}\boldsymbol{\alpha}_{\mathrm{bc}}$ in physical units. |
 | `<vtk_prefix>.vtu` / `.pvtu` | `output.write_vtk: true` | Dimensional primal fields: `Density`, `Velocity`, `VelocityMag`, `Pressure`, `Temperature`, `Mach`, `TotalPressure`, `TotalTemperature`, `Entropy`, `Rank`. |
 | `<adj_vtk_prefix>.vtu` / `.pvtu` | `solver.adjoint.export_vtk: true` | Adjoint state components `<obj>_psi_{rho,rhou,rhov,rhow,rhoE}`, volumetric shape derivative vectors `<obj>_dJ_dX`, and magnitudes `<obj>_dJ_dX_mag`. |
 
@@ -26,10 +26,10 @@ All solver outputs are written on MPI rank 0 to `output.directory` (with distrib
 | :--- | :--- |
 | `iter` | Nonlinear iteration index (`0` = initial residual before updates). |
 | `cfl` | CFL number used on that iteration. |
-| `norm_R`, `rel_R` | Global L2 residual norm ``\|\mathbf{R}\|_2`` and relative norm ``\|\mathbf{R}\|_2 / \|\mathbf{R}_0\|_2``. |
+| `norm_R`, `rel_R` | Global L2 residual norm $\lVert\mathbf{R}\rVert_2$ and relative norm $\lVert\mathbf{R}\rVert_2 / \lVert\mathbf{R}_0\rVert_2$. |
 | `norm_{rho,rhou,rhov,rhow,rhoE}` | Individual equation L2 norms. |
-| `rel_{rho,rhou,rhov,rhow,rhoE}` | Floored per-equation normalized norms (``\text{floor} = 10^{-2}\|\mathbf{R}_0\|_2``). |
-| `alpha` | Accepted line-search step size ``\alpha``. |
+| `rel_{rho,rhou,rhov,rhow,rhoE}` | Floored per-equation normalized norms ($\text{floor} = 10^{-2}\lVert\mathbf{R}_0\rVert_2$). |
+| `alpha` | Accepted line-search step size $\alpha$. |
 | `gmres_iters`, `jvp_evals` | Inner GMRES iterations and forward-AD JVP calls on that step. |
 | `pc_rebuilt`, `limiter_frozen` | Boolean flags (`0`/`1`) indicating preconditioner rebuild and limiter freezing state. |
 | `wall_time_s`, `step_time_s` | Cumulative wall-clock time and single-iteration duration in seconds. |
@@ -54,7 +54,7 @@ monitors:
     adjoint: true
 ```
 
-`adjoint_derivatives.yml` stores objective values, convergence flags, and non-geometric boundary-condition derivatives ``\mathrm{d}J/\mathrm{d}\alpha_{\mathrm{bc}}`` in SI units under `objectives.<name>.bc_derivatives.<bc_key>.{derivative, unit}`.
+`adjoint_derivatives.yml` stores objective values, convergence flags, and non-geometric boundary-condition derivatives $\mathrm{d}J/\mathrm{d}\alpha_{\mathrm{bc}}$ in SI units under `objectives.<name>.bc_derivatives.<bc_key>.{derivative, unit}`.
 
 ## Live Dash Convergence Dashboard
 

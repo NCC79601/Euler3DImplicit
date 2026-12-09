@@ -12,7 +12,7 @@ The test suite in `test/runtests.jl` combines static QA checks, serial unit/math
 | `config/test_config.jl` | Self-discovery registry (`available_names`/`available_types`), unknown-option `ConfigError` hints, all defaults, `OutputConfig`, `AdjointSolverConfig`, and cyclic composite monitor DAG detection. |
 | `mesh/test_cgns_reader.jl` | STAR-CCM+ HDF5 `.cgns` tetrahedral & boundary triangle extraction and unit scaling. |
 | `mesh/test_periodic.jl` | KDTree translational periodic pairing, `"auto"` pitch detection, and bijection validation. |
-| `mesh/test_geometry.jl` | Median-dual volumes & edge normals, total volume conservation ``\sum_i V_i = \sum_e V_e``, and machine-precision closed-surface GCL ``\sum \mathbf{S}_f = \mathbf{0}``. |
+| `mesh/test_geometry.jl` | Median-dual volumes & edge normals, total volume conservation $\sum_i V_i = \sum_e V_e$, and machine-precision closed-surface GCL $\sum \mathbf{S}_f = \mathbf{0}$. |
 | `mesh/test_vtk_writer.jl` | Serial `.vtu` and multi-piece `.pvtu` mesh & patch export. |
 | `mesh/test_partition.jl` | Periodic vertex contraction + `Metis.jl`, 1-ring halo & periodic ghost `HaloPlan`, `SymRCM` reordering, and `halo_exchange!`/`halo_accumulate!` round-trip symmetry. |
 | `physics/test_physics.jl` | Ideal-gas EOS, `ReferenceScales` nondimensionalization invariance, HLLC consistency/positivity, and all 5 weak BCs. |
@@ -20,7 +20,7 @@ The test suite in `test/runtests.jl` combines static QA checks, serial unit/math
 | `linear_solver/test_linear_solver.jl` | Forward-AD `Enzyme` JVP vs centered finite differences, edge-local 1st-order block Jacobian vs FD Jacobian, Point-Block ILU(0), and `Krylov.gmres!` right-preconditioned convergence. |
 | `nonlinear_solver/test_nonlinear_solver.jl` | SER CFL evolution, Kelley quadratic step, positivity checks, `SolverLogger` exclusive `solver.log`/`adjoint_solver.log` routing, YAML `solver_meta.yml`, Braille plots, and end-to-end serial `bump_channel_flow` (`rel_R <= 1e-10`, global mass conservation `< 1e-10`). |
 | `monitors/test_monitors.jl` | All 15 `AbstractFieldQuantity` formulas, uniform-flow invariance, KS monotonicity & scaling invariance, boundary integrals, composite DAG evaluation, `monitor_history.csv`, and `monitors.yml`. |
-| `adjoint/test_adjoint.jl` | Shape/BC differentiation, VJP-vs-JVP transpose identity (``< 10^{-13}``), 3 simultaneous objectives (`total_pressure_ratio`, `bump_drag`, `max_mach_ks`), Adjoint-PTC equivalence, `verify_adjoint_forward_ad` (``< 10^{-6}``), finite differences wrt `outlet.static_pressure` (``< 10^{-4}``), `"average"` outlet mode adjoint, `adjoint_meta.yml`, and `adjoint_derivatives.{yml,csv}`. |
+| `adjoint/test_adjoint.jl` | Shape/BC differentiation, VJP-vs-JVP transpose identity ($< 10^{-13}$), 3 simultaneous objectives (`total_pressure_ratio`, `bump_drag`, `max_mach_ks`), Adjoint-PTC equivalence, `verify_adjoint_forward_ad` ($< 10^{-6}$), finite differences wrt `outlet.static_pressure` ($< 10^{-4}$), `"average"` outlet mode adjoint, `adjoint_meta.yml`, and `adjoint_derivatives.{yml,csv}`. |
 | `mpi/test_mpi.jl` | 6 MPI worker scripts (`1/2/4` ranks mesh distribution, 4-rank residual/JVP/monitor/steady/adjoint equivalence vs serial, and `.pvtu` parallel IO). |
 
 ## Running Tests Locally
