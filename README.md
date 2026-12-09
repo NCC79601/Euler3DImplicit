@@ -16,11 +16,13 @@ Pure-Julia, MPI-parallel 3D unstructured **Jacobian-Free Newton-Krylov (JFNK)** 
 
 ## Key Features
 
-- **3D Unstructured Median-Dual FVM**: Simcenter STAR-CCM+ HDF5 `.cgns` reader, KDTree translational periodic pairing (`Master-Owned + Periodic Ghost 1-Ring Halo`), WLSQ primitive gradients via zero-allocation 3-column Modified Gram-Schmidt QR, smooth Nishikawa R3 / Venkatakrishnan limiters, and HLLC Riemann fluxes.
+A little flooding might it be, but here are all the key features of the solver:
+
+- **3D Unstructured Median-Dual FVM**: Simcenter STAR-CCM+ HDF5 `.cgns` mesh reader (currently only supports tetrahedral mesh), translational periodic pairing based on k-d tree (periodic ghost 1-ring halo), WLSQ primitive gradients reconstruction (so a 2nd-order accuracy in space is achieved), Nishikawa R3 / Venkatakrishnan limiters, and HLLC Riemann fluxes.
 - **MPI Parallelism & Preconditioning**: Periodic-contracted `Metis.jl` partitioning, `SymRCM.jl` reordering, right-preconditioned restarted GMRES (`Krylov.jl` + `MPIVector`) with Eisenstat-Walker forcing, edge-local forward-mode `Enzyme` 1st-order block Jacobian assembly, 0-overlap RAS, and `5×5` `SMatrix` Point-Block ILU(0).
-- **Nonlinear Globalization**: Pseudo-Transient Continuation (PTC) with step-coupled SER CFL evolution, Zhang-Hager non-monotone backtracking line search with Gaussian low-CFL rise envelope, Kelley 3-point quadratic step prediction, 1st-order warm-start, adaptive preconditioner lagging, and limiter freezing.
-- **Physical Monitors & Discrete Adjoint**: AD-safe surface, volume, KS-aggregated, and composite DAG monitors in SI units; implicit-function discrete adjoints ($(\partial\mathbf{R}/\partial\mathbf{U})^{\mathsf{T}} \psi = (\partial J/\partial\mathbf{U})^{\mathsf{T}}$) with reversible MPI `EnzymeRules`, Adjoint-PTC stabilization, and coupled geometric ($\mathrm{d}J/\mathrm{d}\mathbf{X}$) + BC parameter ($\mathrm{d}J/\mathrm{d}\boldsymbol{\alpha}_{\mathrm{bc}}$) derivatives.
-- **Self-Discovering YAML & Diagnostics**: `subtypes`-based config registry, non-overlapping `solver.log` / `adjoint_solver.log`, CSV histories, YAML metadata (`solver_meta.yml`, `adjoint_meta.yml`, `monitors.yml`, `adjoint_derivatives.yml`), terminal Braille plots, ParaView `.vtu`/`.pvtu` export, and a Dash live dashboard.
+- **Nonlinear Globalization**: Pseudo-Transient Continuation (PTC) with step-coupled SER CFL evolution, non-monotone backtracking line search with Gaussian low-CFL rise envelope, 3-point quadratic step prediction, 1st-order warm-start, adaptive preconditioner lagging, and limiter freezing.
+- **Physical Monitors & Discrete Adjoint**: Monitors for flow quantities, with support for basic algebraic operations; discrete adjoints ($(\partial\mathbf{R}/\partial\mathbf{U})^{\mathsf{T}} \psi = (\partial J/\partial\mathbf{U})^{\mathsf{T}}$) with reversible MPI `EnzymeRules`, Adjoint-PTC stabilization (but not tested yet), and geometric ($\mathrm{d}J/\mathrm{d}\mathbf{X}$) + BC parameter ($\mathrm{d}J/\mathrm{d}\boldsymbol{\alpha}_{\mathrm{bc}}$) derivatives computation.
+- **Configurations & Outputs**: YAML configuration files, ParaView `.vtu`/`.pvtu` export, and a Dash live dashboard for plotting residuals and monitors.
 
 ---
 
@@ -35,7 +37,7 @@ julia --project=. -e 'using Pkg; Pkg.instantiate()'
 julia --project=. scripts/run.jl examples/bump_channel_flow/bump_channel_flow_config.yml --np 4
 
 # Run the refined benchmark with monitors and discrete adjoint derivatives
-julia --project=. scripts/run.jl examples/bump_channel_flow_refine/bump_channel_flow_refine_config.yml --np 4 --output-dir /tmp/e3di_refine
+julia --project=. scripts/run.jl examples/bump_channel_flow_refine/bump_channel_flow_refine_config.yml --np 4 --output-dir examples/bump_channel_flow_refine/output
 ```
 
 Or run programmatically in Julia:
@@ -53,6 +55,8 @@ Launch the interactive Dash convergence monitor:
 julia --project=apps/dashboard -e 'using Pkg; Pkg.instantiate()'
 julia --project=apps/dashboard apps/dashboard/app.jl examples --port 8050
 ```
+
+Then you can visit `http://127.0.0.1:8050` (or simply `http://localhost:8050`) in your browser to see the monitor page.
 
 ---
 
