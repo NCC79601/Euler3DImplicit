@@ -1,6 +1,6 @@
-using Printf: @sprintf
 using Test
 using Euler3DImplicit
+using Euler3DImplicit: @sprintf
 
 const TEST_SUITE_MODE = lowercase(strip(get(ENV, "E3DI_TEST_SUITE", "full")))
 if !(TEST_SUITE_MODE in ("fast", "full"))

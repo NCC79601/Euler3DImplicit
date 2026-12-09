@@ -1,6 +1,5 @@
-using Printf: @sprintf
 using Test
-using Euler3DImplicit: MPI
+using Euler3DImplicit: MPI, @sprintf
 
 function _coverage_worker_flags(julia_exe, proj_dir::AbstractString)::Vector{String}
     # Preserve `Pkg.test(; coverage = true)` package-scoped `--code-coverage=@<pkg>`
