@@ -43,10 +43,10 @@ end
 | :--- | :--- | :--- |
 | `dmesh` | [`DistributedMesh`](@ref) | Local owned/halo/periodic-ghost mesh, partition map, and [`HaloPlan`](@ref). |
 | `disc` | [`SpatialDiscretization`](@ref) | Nondimensional geometry, [`ReferenceScales`](@ref), WLSQ operators, limiters, and BCs. |
-| `U` | `Matrix{Float64}` (`5 × n_local`) | Nondimensional conservative flow state ``\mathbf{U} = (\rho, \rho u, \rho v, \rho w, \rho E)^{\mathsf{T}}``. |
+| `U` | `Matrix{Float64}` (`5 × n_local`) | Nondimensional conservative flow state $\mathbf{U} = (\rho, \rho u, \rho v, \rho w, \rho E)^{\mathsf{T}}$. |
 | `result` | [`NonlinearSolveResult`](@ref) | Primal convergence status, residual history, GMRES/JVP counts, and peak RSS telemetry. |
 | `monitors` | `Union{Nothing, MonitorManager}` | Evaluated monitor histories and latest values (`latest_monitor_values(sim.monitors)`). |
-| `adjoint` | `Vector{AdjointObjectiveResult}` | Solved adjoint vectors ``\psi``, shape derivatives `dJ_dX`, and `bc_derivatives` for each `adjoint: true` objective. |
+| `adjoint` | `Vector{AdjointObjectiveResult}` | Solved adjoint vectors $\psi$, shape derivatives `dJ_dX`, and `bc_derivatives` for each `adjoint: true` objective. |
 | `vtk_files` | `Vector{String}` | Paths to written primal `.vtu` / `.pvtu` files (empty if `output.write_vtk = false`). |
 
 ## Staged Control (Mesh, Discretization, Solve & Verify)

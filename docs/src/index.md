@@ -16,7 +16,7 @@
   - Zhang-Hager non-monotone backtracking line search with Gaussian low-CFL rise envelope, Kelley 3-point quadratic step prediction, positivity/relative-change safeguards, 1st-order warm-start, adaptive preconditioner lagging, and limiter freezing.
 - **Physical Monitors & Discrete Adjoint Solver**:
   - Surface, volume, and topologically sorted DAG composite monitors evaluated in SI physical units, including shift-stabilized Kreisselmeier-Steinhauser (KS) smooth extrema.
-  - Discrete adjoint solver following the JRRA Martins implicit-function formulation with custom reversible MPI `EnzymeRules`, transpose Point-Block ILU(0), Adjoint-PTC defect-correction stabilization, and coupled geometric (`\mathrm{d}J/\mathrm{d}\mathbf{X}`) + boundary-parameter (`\mathrm{d}J/\mathrm{d}\boldsymbol{\alpha}_{\mathrm{bc}}`) derivatives verified against Forward-AD and central finite differences.
+  - Discrete adjoint solver following the JRRA Martins implicit-function formulation with custom reversible MPI `EnzymeRules`, transpose Point-Block ILU(0), Adjoint-PTC defect-correction stabilization, and coupled geometric ($\mathrm{d}J/\mathrm{d}\mathbf{X}$) + boundary-parameter ($\mathrm{d}J/\mathrm{d}\boldsymbol{\alpha}_{\mathrm{bc}}$) derivatives verified against Forward-AD and central finite differences.
 - **Extensibility & Live Diagnostics**:
   - `InteractiveUtils.subtypes`-based self-discovering YAML configuration system, structured logs (`solver.log`, `adjoint_solver.log`), YAML/CSV metadata and histories, terminal Unicode Braille convergence plots, `.vtu`/`.pvtu` export for ParaView, and a modular Dash live monitoring app.
 

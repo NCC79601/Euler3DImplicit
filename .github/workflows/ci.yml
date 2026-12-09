@@ -27,11 +27,11 @@ jobs:
     name: Format Check (SciMLStyle)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: '1.13'
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
       - name: Check JuliaFormatter (SciMLStyle)
         run: |
           julia --project=test -e '
@@ -50,11 +50,11 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.suite == 'fast')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: '1.13'
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
       - name: Instantiate & Run Fast Suite
         env:
           E3DI_TEST_SUITE: fast
@@ -70,11 +70,11 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.suite == 'full')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: '1.13'
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
       - name: Instantiate & Run Full Suite with MPI Coverage
         env:
           E3DI_TEST_SUITE: full
@@ -90,7 +90,7 @@ jobs:
           fi
       - name: Upload LCOV Artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: lcov-report
           path: |
@@ -98,7 +98,7 @@ jobs:
             coverage_summary.md
           if-no-files-found: warn
       - name: Upload Coverage to Codecov
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@v7
         with:
           files: lcov.info
           token: ${{ secrets.CODECOV_TOKEN }}

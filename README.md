@@ -9,12 +9,17 @@ Pure-Julia, MPI-parallel 3D unstructured **Jacobian-Free Newton-Krylov (JFNK)** 
 
 ---
 
+> [!warning]
+> This repository is intended for personal learning and experimentation only; it is not suitable for production use. Further maintenance is not guaranteed.
+> 
+> Much of the code was generated using AI. I have worked to guide the agents toward clean, elegant, maintainable implementations and thorough unit tests. I have also been manually reviewing and improving the generated documentation. However, the solver has not been validated across a wide range of cases (actually there is only one bump channel flow test case). Use it at your own risk.
+
 ## Key Features
 
 - **3D Unstructured Median-Dual FVM**: Simcenter STAR-CCM+ HDF5 `.cgns` reader, KDTree translational periodic pairing (`Master-Owned + Periodic Ghost 1-Ring Halo`), WLSQ primitive gradients via zero-allocation 3-column Modified Gram-Schmidt QR, smooth Nishikawa R3 / Venkatakrishnan limiters, and HLLC Riemann fluxes.
 - **MPI Parallelism & Preconditioning**: Periodic-contracted `Metis.jl` partitioning, `SymRCM.jl` reordering, right-preconditioned restarted GMRES (`Krylov.jl` + `MPIVector`) with Eisenstat-Walker forcing, edge-local forward-mode `Enzyme` 1st-order block Jacobian assembly, 0-overlap RAS, and `5×5` `SMatrix` Point-Block ILU(0).
 - **Nonlinear Globalization**: Pseudo-Transient Continuation (PTC) with step-coupled SER CFL evolution, Zhang-Hager non-monotone backtracking line search with Gaussian low-CFL rise envelope, Kelley 3-point quadratic step prediction, 1st-order warm-start, adaptive preconditioner lagging, and limiter freezing.
-- **Physical Monitors & Discrete Adjoint**: AD-safe surface, volume, KS-aggregated, and composite DAG monitors in SI units; implicit-function discrete adjoints (`(\partial\mathbf{R}/\partial\mathbf{U})^{\mathsf{T}} \psi = (\partial J/\partial\mathbf{U})^{\mathsf{T}}`) with reversible MPI `EnzymeRules`, Adjoint-PTC stabilization, and coupled geometric (`\mathrm{d}J/\mathrm{d}\mathbf{X}`) + BC parameter (`\mathrm{d}J/\mathrm{d}\boldsymbol{\alpha}_{\mathrm{bc}}`) derivatives.
+- **Physical Monitors & Discrete Adjoint**: AD-safe surface, volume, KS-aggregated, and composite DAG monitors in SI units; implicit-function discrete adjoints ($(\partial\mathbf{R}/\partial\mathbf{U})^{\mathsf{T}} \psi = (\partial J/\partial\mathbf{U})^{\mathsf{T}}$) with reversible MPI `EnzymeRules`, Adjoint-PTC stabilization, and coupled geometric ($\mathrm{d}J/\mathrm{d}\mathbf{X}$) + BC parameter ($\mathrm{d}J/\mathrm{d}\boldsymbol{\alpha}_{\mathrm{bc}}$) derivatives.
 - **Self-Discovering YAML & Diagnostics**: `subtypes`-based config registry, non-overlapping `solver.log` / `adjoint_solver.log`, CSV histories, YAML metadata (`solver_meta.yml`, `adjoint_meta.yml`, `monitors.yml`, `adjoint_derivatives.yml`), terminal Braille plots, ParaView `.vtu`/`.pvtu` export, and a Dash live dashboard.
 
 ---

@@ -83,4 +83,4 @@ Euler3DImplicit Newton-PTC | case=bump_channel_flow | ranks=4 | global_DOFs=1248
 
 - `PC = Y` indicates the 1st-order block Jacobian was reassembled and `BlockILU0Preconditioner` was refactorized on that nonlinear iteration; `-` indicates preconditioner lagging reused the previous factorization.
 - `alpha < 1.0` indicates line-search backtracking (using Kelley quadratic step prediction or geometric halving).
-- When `output.terminal_plot: true`, an ASCII Braille ``\log_{10}(\|\mathbf{R}\|_2/\|\mathbf{R}_0\|_2)`` curve is printed after primal convergence, and a dedicated Braille curve is printed after each discrete adjoint objective solve.
+- When `output.terminal_plot: true`, an ASCII Braille $\log_{10}(\|\mathbf{R}\|_2/\|\mathbf{R}_0\|_2)$ curve is printed after primal convergence, and a dedicated Braille curve is printed after each discrete adjoint objective solve.
