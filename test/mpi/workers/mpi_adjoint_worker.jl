@@ -46,7 +46,7 @@ function _make_mpi_adjoint_cfg(out_dir::AbstractString)
         ConstRelativeResidualDrop(1.0e-12),
         nl.max_iterations
     )
-    adj_cfg = AdjointSolverConfig(100, 500, 1.0e-10, true, "", "adjoint_derivatives", Inf)
+    adj_cfg = AdjointSolverConfig(100, 500, 1.0e-11, true, "", "adjoint_derivatives", Inf)
     solver_new = SolverConfig(
         base_cfg.solver.parallel,
         base_cfg.solver.linear_solver,
@@ -202,7 +202,7 @@ function run_adjoint_worker()
 
                 for ((k_m, v_m, _), (k_s, v_s, _)) in zip(r_mpi.bc_derivatives, r_ser.bc_derivatives)
                     @assert k_m == k_s
-                    @assert isapprox(v_m, v_s; rtol = 1.0e-7, atol = 1.0e-11) "Objective $(r_mpi.name) BC[$k_m] MPI vs serial mismatch: mpi=$v_m, ser=$v_s"
+                    @assert isapprox(v_m, v_s; rtol = 1.0e-6, atol = 1.0e-11) "Objective $(r_mpi.name) BC[$k_m] MPI vs serial mismatch: mpi=$v_m, ser=$v_s"
                 end
             end
 

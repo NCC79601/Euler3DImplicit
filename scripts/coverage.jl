@@ -196,7 +196,9 @@ function main()
         julia_exe = Base.julia_cmd()
         color_flag = Base.have_color === true ? "--color=yes" :
                      (Base.have_color === false ? "--color=no" : "--color=auto")
-        cmd = `$julia_exe --project=$proj_dir $color_flag --code-coverage=user -e 'using Pkg; Pkg.test(; coverage = true)'`
+        # `Pkg.test(; coverage = true)` sets package-scoped `--code-coverage=@<proj_dir>`
+        # on its test subprocess automatically without instrumenting third-party dependencies.
+        cmd = `$julia_exe --project=$proj_dir $color_flag -e 'using Pkg; Pkg.test(; coverage = true)'`
         cmd = addenv(
             cmd,
             "E3DI_TEST_SUITE" => opts.suite,

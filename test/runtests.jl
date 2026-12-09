@@ -1,3 +1,4 @@
+using Printf: @sprintf
 using Test
 using Euler3DImplicit
 
@@ -10,24 +11,48 @@ if !(TEST_SUITE_MODE in ("fast", "full"))
     )
 end
 
-@testset "Euler3DImplicit.jl ($(TEST_SUITE_MODE))" begin
-    include("qa/test_aqua_jet.jl")
-    include("config/test_config.jl")
-    include("mesh/test_cgns_reader.jl")
-    include("mesh/test_periodic.jl")
-    include("mesh/test_geometry.jl")
-    include("mesh/test_vtk_writer.jl")
-    include("mesh/test_partition.jl")
-    include("physics/test_physics.jl")
-    include("discretization/test_discretization.jl")
-    include("linear_solver/test_linear_solver.jl")
-    include("nonlinear_solver/test_nonlinear_solver.jl")
-    include("monitors/test_monitors.jl")
-    include("adjoint/test_adjoint.jl")
+const _FAST_SUITES = (
+    ("QA: Aqua & JET", "qa/test_aqua_jet.jl"),
+    ("Config Registry & Loader", "config/test_config.jl"),
+    ("Mesh: STAR-CCM+ CGNS Reader", "mesh/test_cgns_reader.jl"),
+    ("Mesh: Translational Periodic Matching", "mesh/test_periodic.jl"),
+    ("Mesh: Median-Dual Geometry & GCL", "mesh/test_geometry.jl"),
+    ("Mesh: VTK Debug Export", "mesh/test_vtk_writer.jl"),
+    ("Mesh: Metis Partition, Halo & RCMK", "mesh/test_partition.jl"),
+    ("Physics: EOS, Nondim, HLLC & BCs", "physics/test_physics.jl"),
+    ("Discretization: WLSQ, R3 & Residual", "discretization/test_discretization.jl"),
+    ("Linear Solver: Block ILU(0), JVP & GMRES", "linear_solver/test_linear_solver.jl"),
+    ("Nonlinear Solver: Newton-PTC & Steady Solve",
+        "nonlinear_solver/test_nonlinear_solver.jl"),
+    ("Monitors: Fields, Integrals, KS & DAG", "monitors/test_monitors.jl"),
+    ("Discrete Adjoint: VJP, Forward-AD & FD", "adjoint/test_adjoint.jl")
+)
 
-    if TEST_SUITE_MODE == "full"
-        include("mpi/test_mpi.jl")
+@testset "Euler3DImplicit.jl ($(TEST_SUITE_MODE))" begin
+    suites = if TEST_SUITE_MODE == "full"
+        vcat(
+            collect(_FAST_SUITES),
+            ("MPI Integration (1/2/4 ranks)", "mpi/test_mpi.jl")
+        )
     else
+        collect(_FAST_SUITES)
+    end
+
+    n_total = length(suites)
+    println("==> Euler3DImplicit.jl test suite: mode=$(TEST_SUITE_MODE) ($(n_total) files)")
+    flush(stdout)
+
+    for (idx, (label, path)) in enumerate(suites)
+        println(@sprintf("[%2d/%d] Running %-44s ...", idx, n_total, label))
+        flush(stdout)
+        t0 = time()
+        include(path)
+        println(@sprintf("[%2d/%d] Done    %-44s (%.1fs)", idx, n_total, label,
+            time() - t0))
+        flush(stdout)
+    end
+
+    if TEST_SUITE_MODE != "full"
         @info "Skipping MPI integration tests (E3DI_TEST_SUITE=fast)."
     end
 end
