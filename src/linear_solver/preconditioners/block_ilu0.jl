@@ -22,10 +22,25 @@ function BlockILU0Preconditioner(M::BlockCSRMatrix{T}) where {T <: AbstractFloat
     return BlockILU0Preconditioner{T}(lu, y)
 end
 
+@noinline function _throw_singular_ilu_block(
+        i::Int, diag_block::SMatrix{5, 5, T, 25}
+) where {T}
+    d = Float64(LinearAlgebra.det(diag_block))
+    nrm = Float64(norm(diag_block))
+    throw(
+        ErrorException(
+        "BlockILU0 factorization encountered singular or non-finite 5×5 diagonal " *
+        "block at local vertex $i (det=$d, norm=$nrm)."
+    )
+    )
+end
+
 """
     factorize!(ilu::BlockILU0Preconditioner{T}, M::BlockCSRMatrix{T}) -> BlockILU0Preconditioner{T}
 
 Perform in-place IKJ 5×5 point-block ILU(0) factorization of `M` into `ilu`.
+Throws an `ErrorException` if any 5×5 diagonal block is singular or yields non-finite
+inverse entries.
 """
 function factorize!(
         ilu::BlockILU0Preconditioner{T},
@@ -68,7 +83,12 @@ function factorize!(
         end
 
         # Store inv(U_{ii}) so backward substitution only performs a 5×5 matvec.
-        blocks[d_i] = inv(blocks[d_i])
+        diag_block = blocks[d_i]
+        F = LinearAlgebra.lu(diag_block; check = false)
+        LinearAlgebra.issuccess(F) || _throw_singular_ilu_block(i, diag_block)
+        inv_diag = inv(F)
+        all(isfinite, inv_diag) || _throw_singular_ilu_block(i, diag_block)
+        blocks[d_i] = inv_diag
     end
     return ilu
 end

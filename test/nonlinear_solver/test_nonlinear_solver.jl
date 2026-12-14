@@ -1,8 +1,9 @@
 using Test
-using Euler3DImplicit: MPI, SVector, YAML, _kelley_quadratic_step,
-                       _should_rebuild_preconditioner, _smooth_rise_factor,
-                       check_state_positivity, check_state_update, compute_eq_ref_scales,
-                       compute_residual_norms, initial_cfl, line_search!, query_memory_mib,
+using Euler3DImplicit: MPI, SVector, YAML, _compute_positivity_step_limit,
+                       _compute_ptc_and_steady_norms, _polynomial_backtrack_step,
+                       _should_rebuild_preconditioner, check_state_positivity,
+                       check_state_update, compute_eq_ref_scales, compute_residual_norms,
+                       initial_cfl, line_search!, query_memory_mib,
                        render_braille_adjoint_plot, render_braille_residual_plot,
                        shrink_cfl, update_cfl
 
@@ -21,26 +22,132 @@ using Euler3DImplicit: MPI, SVector, YAML, _kelley_quadratic_step,
         @test shrink_cfl(ptc, 0.15) ≈ 0.1
     end
 
-    @testset "Kelley Quadratic Step, Smooth Rise, Norms & State Checks" begin
-        ϕ(α) = (α - 0.3)^2 + 1.0
-        α_q = _kelley_quadratic_step(1.0, ϕ(1.0), 0.5, ϕ(0.5), ϕ(0.0), 0.1, 0.5)
+    @testset "Polynomial Backtracking, Analytical Positivity Limit, Norms & State Checks" begin
+        # 1st backtrack: 2-point quadratic with ϕ(0) = ϕ0, ϕ'(0) = -2 ϕ0
+        ϕ0 = 2.0
+        dϕ0 = -2.0 * ϕ0
+        ϕ_quad(α) = ϕ0 * (1.0 - 2.0 * α + 4.0 * α^2) # exact minimizer at α* = 0.25
+        α_q = _polynomial_backtrack_step(1.0, ϕ_quad(1.0), ϕ0, dϕ0, 0.1, 0.5)
         @test α_q !== nothing && α_q ≈ 0.25
 
-        α_unclamped = _kelley_quadratic_step(1.0, ϕ(1.0), 0.8, ϕ(0.8), ϕ(0.0), 0.1, 0.5)
-        @test α_unclamped !== nothing && α_unclamped ≈ 0.3
+        # Safeguard clamping to [σ_min * α, σ_max * α]
+        ϕ_steep(α) = ϕ0 * (1.0 - 2.0 * α + 50.0 * α^2) # exact min 0.02 < 0.1
+        @test _polynomial_backtrack_step(1.0, ϕ_steep(1.0), ϕ0, dϕ0, 0.1, 0.5) ≈ 0.1
+        ϕ_flat(α) = ϕ0 * (1.0 - 2.0 * α + 1.2 * α^2) # exact min 5/6 > 0.5
+        @test _polynomial_backtrack_step(1.0, ϕ_flat(1.0), ϕ0, dϕ0, 0.1, 0.5) ≈ 0.5
 
-        @test _kelley_quadratic_step(1.0, 0.5, 0.5, 2.0, 1.0, 0.1, 0.5) === nothing
-        @test _kelley_quadratic_step(1.0, Inf, 0.5, 1.0, 1.0, 0.1, 0.5) === nothing
+        # Subsequent backtrack: 3-point cubic (a > 0)
+        ϕ_c1(α) = 1.0 - 2.0 * α + 3.0 * α^2 + 2.0 * α^3
+        α_c1_exact = (-3.0 + sqrt(21.0)) / 6.0 # ≈ 0.26376 ∈ [0.06, 0.30]
+        α_c1 = _polynomial_backtrack_step(
+            0.6, ϕ_c1(0.6), 1.0, -2.0, 0.1, 0.5; α_prev = 1.0, ϕ_prev = ϕ_c1(1.0)
+        )
+        @test α_c1 !== nothing && α_c1 ≈ α_c1_exact
 
+        # Subsequent backtrack: 3-point cubic (a < 0, b > 0)
+        ϕ_c2(α) = 1.0 - 2.0 * α + 5.0 * α^2 - 2.0 * α^3
+        α_c2_exact = (5.0 - sqrt(13.0)) / 6.0 # ≈ 0.23241 ∈ [0.06, 0.30]
+        α_c2 = _polynomial_backtrack_step(
+            0.6, ϕ_c2(0.6), 1.0, -2.0, 0.1, 0.5; α_prev = 1.0, ϕ_prev = ϕ_c2(1.0)
+        )
+        @test α_c2 !== nothing && α_c2 ≈ α_c2_exact
+
+        # Cubic with negative discriminant falls back cleanly to 2-point quadratic
+        ϕ_neg_disc_prev = 1.0 - 2.0 * 1.0 + 1.0 - 3.0 # a < 0, D < 0
+        ϕ_neg_disc_curr = 1.0 - 2.0 * 0.5 + 1.5
+        α_fb = _polynomial_backtrack_step(
+            0.5, ϕ_neg_disc_curr, 1.0, -2.0, 0.1, 0.5;
+            α_prev = 1.0, ϕ_prev = ϕ_neg_disc_prev
+        )
+        @test α_fb !== nothing && 0.05 <= α_fb <= 0.25
+
+        # Non-finite input returns nothing
+        @test _polynomial_backtrack_step(0.5, Inf, 1.0, -2.0, 0.1, 0.5) === nothing
+        @test _polynomial_backtrack_step(0.5, NaN, 1.0, -2.0, 0.1, 0.5) === nothing
+
+        # BacktrackingLineSearchConfig fields (removed mu_rise, cfl_ref, nonmonotone_window)
         ls_cfg = BacktrackingLineSearchConfig(1.0, 1.0e-4, 0.5, 10)
-        @test _smooth_rise_factor(ls_cfg, 0.0) ≈ 1.5
-        @test _smooth_rise_factor(ls_cfg, 10.0) ≈ 1.0 + 0.5 * exp(-1.0)
-        @test _smooth_rise_factor(ls_cfg, 30.0) < 1.0001
+        @test ls_cfg.c1 == 1.0e-4 && ls_cfg.max_rel_change == 0.5
+        @test !hasfield(BacktrackingLineSearchConfig, :μ_rise)
+        @test !hasfield(BacktrackingLineSearchConfig, :cfl_ref)
+        @test !hasfield(BacktrackingLineSearchConfig, :nonmonotone_window)
+
+        # Analytical positivity step limit covering all branches of Q(α) = A α² + B α + C
+        gas = GasProperties(1.4, 1.0)
+        U_base = reshape(
+            Vector(primitive_to_conservative(SVector(1.0, 0.0, 0.0, 0.0, 1.0), gas)), 5, 1
+        )
+        δ = 0.5
+
+        # Case 1: A < 0, B < 0 (large momentum kick + negative energy)
+        ΔU_aneg_bneg = reshape(Float64[0.0, 4.0, 0.0, 0.0, -2.0], 5, 1)
+        α1 = _compute_positivity_step_limit(U_base, ΔU_aneg_bneg, 1, gas, δ, 1.0)
+        @test 0.0 < α1 < 1.0
+        α1_root = α1 / 0.99
+        @test pressure(SVector{5}(U_base[:, 1] .+ α1_root .* ΔU_aneg_bneg[:, 1]), gas) ≈
+              (1.0 - δ) * 1.0 atol = 1.0e-12
+        @test pressure(SVector{5}(U_base[:, 1] .+ α1 .* ΔU_aneg_bneg[:, 1]), gas) >
+              (1.0 - δ) * 1.0
+
+        # Case 2: A < 0, B > 0 (positive energy + huge momentum kick)
+        ΔU_aneg_bpos = reshape(Float64[0.0, 10.0, 0.0, 0.0, 2.0], 5, 1)
+        α2 = _compute_positivity_step_limit(U_base, ΔU_aneg_bpos, 1, gas, δ, 1.0)
+        @test 0.0 < α2 < 1.0
+        α2_root = α2 / 0.99
+        @test pressure(SVector{5}(U_base[:, 1] .+ α2_root .* ΔU_aneg_bpos[:, 1]), gas) ≈
+              (1.0 - δ) * 1.0 atol = 1.0e-12
+
+        # Case 3: A == 0 (pure linear internal energy drop)
+        ΔU_azero = reshape(Float64[0.0, 0.0, 0.0, 0.0, -2.5], 5, 1)
+        α3 = _compute_positivity_step_limit(U_base, ΔU_azero, 1, gas, δ, 1.0)
+        @test α3 ≈ 0.99 * 0.5 atol = 1.0e-12
+
+        # Case 4: Convex A > 0 dip (B < 0, B² - 4AC > 0)
+        U_fast = reshape(
+            Vector(primitive_to_conservative(SVector(1.0, 4.0, 0.0, 0.0, 1.0), gas)), 5, 1
+        )
+        ΔU_convex = reshape(Float64[-0.1, 0.0, 0.0, 0.0, -5.0], 5, 1)
+        α4 = _compute_positivity_step_limit(U_fast, ΔU_convex, 1, gas, δ, 1.0)
+        @test 0.0 < α4 < 1.0
+        α4_root = α4 / 0.99
+        @test pressure(SVector{5}(U_fast[:, 1] .+ α4_root .* ΔU_convex[:, 1]), gas) ≈
+              (1.0 - δ) * 1.0 atol = 1.0e-12
+
+        # Case 5: Density-limited (Δρ < 0 tighter than pressure)
+        ΔU_rho = reshape(Float64[-2.0, 0.0, 0.0, 0.0, 10.0], 5, 1)
+        α5 = _compute_positivity_step_limit(U_base, ΔU_rho, 1, gas, δ, 1.0)
+        @test α5 ≈ 0.99 * 0.25 atol = 1.0e-12
+
+        # Case 6: Non-finite ΔU returns 0.0
+        ΔU_nan = reshape(Float64[0.0, NaN, 0.0, 0.0, 0.0], 5, 1)
+        ΔU_inf = reshape(Float64[0.0, 0.0, 0.0, 0.0, Inf], 5, 1)
+        @test _compute_positivity_step_limit(U_base, ΔU_nan, 1, gas, δ, 1.0) == 0.0
+        @test _compute_positivity_step_limit(U_base, ΔU_inf, 1, gas, δ, 1.0) == 0.0
+
+        # Case 7: α_bound > α_init returns α_init untouched (no 0.99 scaling)
+        ΔU_mild = reshape(Float64[-0.01, 0.0, 0.0, 0.0, -0.01], 5, 1)
+        @test _compute_positivity_step_limit(U_base, ΔU_mild, 1, gas, δ, 1.0) == 1.0
+        @test (@allocated _compute_positivity_step_limit(
+            U_base, ΔU_convex, 1, gas, δ, 1.0)) ==
+              0
 
         R_mat = Float64[1.0 2.0; 0.0 3.0; 4.0 0.0; 0.0 0.0; 3.0 4.0]
         norm_g, eq = compute_residual_norms(R_mat, 2, MPI.COMM_NULL)
         @test eq[1] ≈ sqrt(5.0) && eq[2] ≈ 3.0 && eq[3] ≈ 4.0 && eq[4] == 0.0 && eq[5] ≈ 5.0
         @test norm_g ≈ sqrt(55.0)
+
+        # Combined PTC + steady norm helper matches exact algebraic values with zero allocs
+        ΔU_ptc = ones(Float64, 5, 2)
+        Δτ_ptc = Float64[0.5, 2.0]
+        vols_ptc = Float64[1.0, 2.0]
+        nG, nR, eq_ptc = _compute_ptc_and_steady_norms(
+            R_mat, ΔU_ptc, Δτ_ptc, vols_ptc, 0.5, 2, MPI.COMM_NULL
+        )
+        @test nR ≈ norm_g && eq_ptc ≈ eq
+        G_exact = R_mat .+ hcat(fill(1.0, 5), fill(0.5, 5))
+        @test nG ≈ Euler3DImplicit.norm(vec(G_exact))
+        @test (@allocated _compute_ptc_and_steady_norms(
+            R_mat, ΔU_ptc, Δτ_ptc, vols_ptc, 0.5, 2, MPI.COMM_NULL)) == 0
 
         # Unified momentum scale avoids x/y artificial 1e+11 jump from 1e-17 zeros
         eq0_zero_xy = SVector(5.0e-4, 6.0e-17, 6.0e-17, 6.5e-4, 1.8e-3)
@@ -48,7 +155,6 @@ using Euler3DImplicit: MPI, SVector, YAML, _kelley_quadratic_step,
         @test sc[2] ≈ sc[3] && sc[3] ≈ sc[4]
         @test sc[2] ≈ 6.5e-4 atol = 1.0e-10
 
-        gas = GasProperties(1.4, 1.0)
         U_ok = hcat(
             Vector(primitive_to_conservative(SVector(1.0, 0.2, 0.0, 0.0, 1.0), gas)),
             Vector(primitive_to_conservative(SVector(0.8, 0.0, 0.1, 0.0, 0.7), gas))
@@ -243,6 +349,7 @@ using Euler3DImplicit: MPI, SVector, YAML, _kelley_quadratic_step,
             sim = solve(cfg, MPI.COMM_NULL; print_stdout = false, output_dir = tmp)
             res = sim.result
             @test res.converged
+            @test !res.limiter_frozen
             @test res.final_rel_R <= 1.0e-10
             @test res.peak_rss_total_mib > 0.0
             @test length(res.history) == res.n_iters + 1
@@ -265,13 +372,14 @@ using Euler3DImplicit: MPI, SVector, YAML, _kelley_quadratic_step,
             R_try = zeros(Float64, 5, sim.disc.n_owned)
             ΔU_bad = zeros(Float64, 5, sim.disc.n_owned)
             ΔU_bad[1, 1] = -10.0 * sim.U[1, 1]
+            Δτ_bad = fill(1.0, sim.disc.n_owned)
             ws = ResidualWorkspace(sim.dmesh)
             ls_bad = BacktrackingLineSearchConfig(1.0, 0.4, 0.5, 3)
             ls_out = line_search!(
-                U_try, R_try, sim.U, ΔU_bad, sim.disc, ws,
-                res.final_norm_R, res.final_norm_R, 1.0, ls_bad
+                U_try, R_try, sim.U, ΔU_bad, Δτ_bad, sim.disc, ws,
+                res.final_norm_R, ls_bad
             )
-            @test !ls_out.accepted
+            @test !ls_out.accepted && ls_out.n_evals == 0
 
             U_init = Matrix{Float64}(undef, 5, sim.dmesh.n_local)
             initialize_flow!(U_init, cfg, sim.disc)
