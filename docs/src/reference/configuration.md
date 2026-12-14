@@ -157,7 +157,7 @@ See [Nonlinear Solver](@ref theory_nonlinear).
 | :--- | :--- | :--- | :--- |
 | `max_iterations` | `Int` | `1000` | Maximum Newton-PTC outer iterations. |
 | `convergence_criteria` | `Dict` | *required* | `method: "const_relative_residual_drop"`, `value: <Float64>` (drop in $\lVert\mathbf{R}\rVert_2 / \lVert\mathbf{R}_0\rVert_2$). |
-| `ptc.method` | `String` | `"switched_evolution_relaxation"` | CFL evolution law (`CFL_init: 0.5`, `CFL_min: min(0.1, CFL_init)`, `CFL_max: 1e6`, `beta: 1.0`, `shrink_on_failure: 0.5`, `max_growth_factor: 10.0`). |
+| `ptc.method` | `String` | `"switched_evolution_relaxation"` | CFL evolution law (`CFL_init: 0.5`, `CFL_min: min(0.1, CFL_init)`, `CFL_max: 1e6`, `beta: 1.0`, `shrink_on_failure: 0.5`, `min_growth_factor: 1.0`, `max_growth_factor: 10.0`). |
 | `line_search` | `Dict` or `String` | `"backtracking"` | `alpha_init: 1.0`, `alpha_min: 1e-4`, `shrink: 0.5`, `max_steps: 10`, `c1: 1e-4`, `max_rel_change: 0.5`, `use_quadratic_model: true`, `quadratic_safeguard: [0.1, 0.5]`. |
 | `preconditioner_lagging` | `Dict` | `"none"` | `"none"`, `"fixed_interval"` (`interval: 5`), or `"adaptive"` (`max_interval: 10`, `gmres_ratio_threshold: 1.5`, `gmres_abs_threshold: 40`, `cfl_ratio_threshold: 2.0`). |
 | `first_order_startup` | `Dict` | `enabled: false` | Optional 1st-order spatial warm-start (`enabled: false`, `max_iterations: 50`, `residual_threshold: 1e-2`, `cfl_max: 50.0`, `cfl_after_switch: 1.0`). |

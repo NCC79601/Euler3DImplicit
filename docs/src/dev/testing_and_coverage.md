@@ -5,7 +5,7 @@
 
 ## Test Suite Architecture
 
-The test suite in `test/runtests.jl` combines static QA checks, serial unit/mathematical-invariant tests, and 1/2/4-rank MPI integration workers. Controlled by `E3DI_TEST_SUITE`:
+The test suite in `test/runtests.jl` combines static QA checks, serial unit/mathematical-invariant tests, and 1/2/4-rank MPI integration workers. All unit and integration tests load frozen canonical mesh/config fixtures from `test/resources/bump_channel_flow/` via the shared helper `test/test_resources.jl` (decoupling `Pkg.test()` from tunable `examples/`, while `test/config/test_config.jl` keeps a lightweight schema-only smoke check across `examples/*/*_config.yml`). Controlled by `E3DI_TEST_SUITE`:
 - `E3DI_TEST_SUITE=fast` runs QA + all 12 serial test files (~4–5 minutes, ideal for PR checks).
 - `E3DI_TEST_SUITE=full` (default locally and on `main`) adds all 6 MPI multi-rank integration tests.
 

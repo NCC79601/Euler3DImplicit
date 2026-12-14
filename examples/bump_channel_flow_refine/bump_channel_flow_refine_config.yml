@@ -104,7 +104,7 @@ solver:
   linear_solver:
     backend: Julia_native # further PETSc
     solver: GMRES
-    restart: 50
+    restart: 100
     preconditioner:
       type: ILU
       fillin_level: 0
@@ -113,20 +113,21 @@ solver:
       # Alternative: method: const_relative_residual_drop (value: 1e-4)
       method: eisenstat_walker
       eta_init: 0.1
-      eta_max: 0.1
-      eta_min: 1e-6
+      eta_max: 0.5
+      eta_min: 1e-12
       gamma: 0.9
-      alpha: 1.5
-    max_iterations: 200
+      alpha: 2.0
+    max_iterations: 400
   nonlinear_solver:
     ptc:
       method: switched_evolution_relaxation
-      CFL_init: 0.5
+      CFL_init: 5.0
       CFL_min: 0.1
       CFL_max: 1e6
-      beta: 1.0
+      beta: 1.2
       shrink_on_failure: 0.5
-      max_growth_factor: 3.0
+      min_growth_factor: 1.4
+      max_growth_factor: 10.0
     line_search:
       method: backtracking
       alpha_init: 1.0
@@ -145,12 +146,11 @@ solver:
       gmres_abs_threshold: 40
       cfl_ratio_threshold: 2.0
     first_order_startup:
-      # enabled: true
-      enabled: false
+      enabled: true
       max_iterations: 40
       residual_threshold: 1e-2
       cfl_max: 50.0
-      cfl_after_switch: 1.0
+      cfl_after_switch: 5.0
     limiter_freezing:
       # Enable (true) if strong-shock 1-ring min/max switching limits late nonlinear convergence near 1e-4
       enabled: false

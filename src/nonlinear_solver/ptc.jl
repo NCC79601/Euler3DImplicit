@@ -40,7 +40,7 @@ end
         α::Float64 = 1.0,
         α_init::Float64 = 1.0
 )::Float64
-    if α < 0.5 * α_init
+    if α < 0.25 * α_init
         return shrink_cfl(ptc, cfl)
     elseif α < α_init
         return clamp(cfl, ptc.cfl_min, ptc.cfl_max)
@@ -49,7 +49,11 @@ end
         return clamp(cfl, ptc.cfl_min, ptc.cfl_max)
     end
     raw_factor = (norm_R_prev / norm_R)^ptc.β
-    factor = min(raw_factor, ptc.max_growth_factor)
+    # Preserve pure SER backoff when min_growth_factor == 1.0; apply Constrained-PTC
+    # multiplicative progression on full accepted steps when min_growth_factor > 1.0.
+    eff_factor = ptc.min_growth_factor > 1.0 ?
+                 max(raw_factor, ptc.min_growth_factor) : raw_factor
+    factor = min(eff_factor, ptc.max_growth_factor)
     return clamp(cfl * factor, ptc.cfl_min, ptc.cfl_max)
 end
 
