@@ -10,7 +10,8 @@ function _apply_bc!(
         n_owned::Int,
         ::MPI.Comm
 ) where {T}
-    # Blazek Galerkin face-loop interpolation: p_w = (6 p_1 + p_2 + p_3) / 8.
+    # Linearly-exact median-dual boundary pressure quadrature
+    # (Blazek 2015 Eq. 8.13; Nishikawa 2015): p_w = (6 p_1 + p_2 + p_3) / 8.
     c6 = T(6) / T(8)
     c1 = T(1) / T(8)
     third = one(T) / T(3)

@@ -84,7 +84,6 @@ function _evaluate_surface_mass_flow(
     end
 
     loc_mdot = zero(T)
-    loc_abs_mdot = zero(T)
     loc_weighted = zero(T)
 
     @inbounds for k in eachindex(pdata.owned_nodes)
@@ -95,21 +94,21 @@ function _evaluate_surface_mass_flow(
         n = S / area
         Wi = _load_primitive(U, i, gas_nd)
         dm = _bc_discrete_mass_flux(Wi, S, n, bc, disc.flux, gas_nd, p_mean_out)
-        if mtype == "mass_flow"
-            loc_mdot += dm
-        else
-            adm = abs(dm)
+        loc_mdot += dm
+        if mtype != "mass_flow"
+            # Signed mass-flux weighting (Cumpsty & Horlock 2006): C^∞ smooth across dm = 0
+            # and preserves exact flux balance under partial backflow.
             val = evaluate_field(field, Wi, n, gas_nd)
-            loc_weighted += adm * val
-            loc_abs_mdot += adm
+            loc_weighted += dm * val
         end
     end
 
+    glob_mdot = _mpi_sum(loc_mdot, comm)
     if mtype == "mass_flow"
-        return m_scale * _mpi_sum(loc_mdot, comm)
+        return m_scale * glob_mdot
     end
     scale = T(field_reference_scale(field, ref))
-    return _finalize_weighted_mean(_mpi_sum(loc_weighted, comm), _mpi_sum(loc_abs_mdot, comm), scale)
+    return _finalize_weighted_mean(_mpi_sum(loc_weighted, comm), glob_mdot, scale)
 end
 
 function _evaluate_surface_force(
@@ -125,6 +124,8 @@ function _evaluate_surface_force(
     dnorm = norm(direction)
     dir = SVector{3, T}(direction / dnorm)
     f_scale = T(ref.p_ref * ref.L_ref^2)
+    # Linearly-exact median-dual boundary pressure quadrature
+    # (Blazek 2015 Eq. 8.13; Nishikawa 2015), consistent with `SlipWallBC`.
     c6 = T(6) / T(8)
     c1 = T(1) / T(8)
     third = one(T) / T(3)

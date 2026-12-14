@@ -1,5 +1,6 @@
 using Test
-using Euler3DImplicit: MPI, SVector, build_local_distributed_mesh, compute_reference_scales,
+using Euler3DImplicit: Active, Duplicated, Enzyme, Forward, MPI, Reverse, SVector,
+                       build_local_distributed_mesh, compute_reference_scales,
                        conservative_to_primitive!, convective_flux, dot,
                        extract_partition_submeshes, match_periodic_interfaces,
                        nondim_conservative, nondim_gas, nondim_primitive, norm,
@@ -160,14 +161,47 @@ using Euler3DImplicit: MPI, SVector, build_local_distributed_mesh, compute_refer
         W_sup = SVector(1.0, 0.0, 0.0, 2.5, 0.8)
         @test Euler3DImplicit._outlet_boundary_state(W_sup, n_out, 0.5, 0.95, gas) == W_sup
 
-        Wb_back = Euler3DImplicit._outlet_boundary_state(
-            SVector(1.0, 0.0, 0.0, -0.2, 0.85),
+        # Outlet backflow (Mn < 0): normal total-condition inflow reusing inlet characteristics
+        W_bf = SVector(0.92, 0.15, -0.1, -0.25, 0.78)
+        Wb_back = Euler3DImplicit._outlet_boundary_state(W_bf, n_out, 0.85, 0.96, gas)
+        inlet_equiv = InletBC("bf_equiv", String[], 0.85, 0.96, "normal_to_patch")
+        @test maximum(abs, Wb_back - Euler3DImplicit._inlet_boundary_state(
+            W_bf, n_out, inlet_equiv, gas)) < 1.0e-14
+        @test abs(Wb_back[2]) < 1.0e-14 && abs(Wb_back[3]) < 1.0e-14
+        @test Wb_back[4] < 0.0 && 0.0 < Wb_back[5] < 0.85 && Wb_back[1] > 0.0
+        M2_bf = (Wb_back[2]^2 + Wb_back[3]^2 + Wb_back[4]^2) * Wb_back[1] /
+                (gas.γ * Wb_back[5])
+        isen_bf = 1.0 + 0.5 * gas.γm1 * M2_bf
+        @test Wb_back[5] * isen_bf^(gas.γ * gas.inv_γm1) ≈ 0.85 rtol = 1.0e-13
+        @test (Wb_back[5] / (gas.R * Wb_back[1])) * isen_bf ≈ 0.96 rtol = 1.0e-13
+
+        # Stagnation continuity at Mn -> 0-
+        W_bf_rest = SVector(0.8 / 0.96, 0.0, 0.0, -1.0e-12, 0.8)
+        Wb_bf_rest = Euler3DImplicit._outlet_boundary_state(
+            W_bf_rest, n_out, 0.8, 0.96, gas)
+        @test Wb_bf_rest[1] ≈ 0.8 / 0.96 atol = 1.0e-10
+        @test Wb_bf_rest[5] ≈ 0.8 atol = 1.0e-10
+        @test abs(Wb_bf_rest[4]) < 1.0e-10
+
+        # Enzyme forward & reverse AD differentiability across Mn < 0 backflow
+        f_bf(Wi_v) = compute_flux(
+            HLLCFlux(),
+            Wi_v,
+            Euler3DImplicit._outlet_boundary_state(Wi_v, n_out, 0.85, 0.96, gas),
             n_out,
-            0.8,
-            0.96,
             gas
         )
-        @test Wb_back[1] ≈ 0.8 / 0.96
+        dW_dir = SVector(0.05, 0.02, -0.01, -0.03, 0.04)
+        df_fwd = Enzyme.autodiff(Forward, f_bf, Duplicated(W_bf, dW_dir))[1]
+        eps_fd = 1.0e-7
+        df_fd = (f_bf(W_bf + eps_fd * dW_dir) - f_bf(W_bf - eps_fd * dW_dir)) /
+                (2.0 * eps_fd)
+        @test maximum(abs, df_fwd - df_fd) / max(norm(df_fd), 1.0e-30) < 1.0e-6
+        w_seed = SVector(0.3, -0.2, 0.1, 0.4, -0.5)
+        g_bf(Wi_v) = dot(w_seed, f_bf(Wi_v))
+        g_grad = Enzyme.autodiff(Reverse, g_bf, Active, Active(W_bf))[1][1]
+        @test abs(dot(g_grad, dW_dir) - dot(w_seed, df_fwd)) /
+              max(abs(dot(w_seed, df_fwd)), 1.0e-30) < 1.0e-12
 
         # Nondim BC consistency for SupersonicInletBC and FarfieldBC
         ref = ReferenceScales(1.0, 101325.0, 300.0, IdealAir(1.4, 287.058))
@@ -191,17 +225,14 @@ using Euler3DImplicit: MPI, SVector, build_local_distributed_mesh, compute_refer
             "ff", ["p"], 0.5, 101325.0, 300.0, SVector(1.0, 0.0, 0.0), "nrbc_1d")
         @test_throws ErrorException Euler3DImplicit._nondim_bc(ff_nrbc, ref)
 
-        # Average-pressure outlet: exact area-mean preservation, uniform preservation & backflow clamp
-        p_t1 = Euler3DImplicit._outlet_target_pressure(0.95, 0.85, 0.80, true, 0.1)
-        p_t2 = Euler3DImplicit._outlet_target_pressure(0.75, 0.85, 0.80, true, 0.1)
+        # Average-pressure outlet (pure β = 0): exact area-mean & profile preservation
+        p_t1 = Euler3DImplicit._outlet_target_pressure(0.95, 0.85, 0.80, true)
+        p_t2 = Euler3DImplicit._outlet_target_pressure(0.75, 0.85, 0.80, true)
         @test 0.5 * (p_t1 + p_t2) ≈ 0.80
-        @test abs(p_t1 - p_t2) ≈ 0.9 * (0.95 - 0.75)
-        @test Euler3DImplicit._outlet_target_pressure(0.85, 0.85, 0.80, true, 0.1) ≈ 0.80
-        # Backflow clamp ensures local high pressure pocket cannot exceed nominal target p_backflow
-        W_bf = SVector(1.0, 0.0, 0.0, -0.2, 1.2)
-        Wb_bf = Euler3DImplicit._outlet_boundary_state(
-            W_bf, SVector(0.0, 0.0, 1.0), 1.1, 0.8, 0.96, gas
-        )
-        @test Wb_bf[5] ≈ 0.8
+        @test abs(p_t1 - p_t2) ≈ (0.95 - 0.75)
+        @test Euler3DImplicit._outlet_target_pressure(0.85, 0.85, 0.80, true) ≈ 0.80
+        @test Euler3DImplicit._outlet_target_pressure(0.95, 0.85, 0.80, false) ≈ 0.80
+        @test Euler3DImplicit._outlet_target_pressure(0.01, 0.90, 0.80, true) ≈
+              1.0e-6 * 0.80
     end
 end
