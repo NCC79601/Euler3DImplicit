@@ -37,14 +37,14 @@ The closure of the equation requires the Equation of States (EOS). For a caloric
 ```math
 p=\rho RT, 
 \qquad
-p = (\gamma - 1)\rho\left[ \rho E - \frac{1}{2}\rho\|\mathbf{v}\|_2^2 \right],
+p = (\gamma - 1)\left[ \rho E - \frac{1}{2}\rho\|\mathbf{v}\|_2^2 \right],
 \qquad
 \rho H = \rho E + p = \frac{\gamma p}{\gamma - 1} + \frac{1}{2}\rho\|\mathbf{v}\|_2^2,
 \qquad
 a = \sqrt{\frac{\gamma p}{\rho}}.
 ```
 
-In which $E=e+\frac{1}{2}\|\mathbf{v}\|^2$ is the specific total energy, $H=E+p/\rho$ is the specific total enthalpy, and according to thermaldynamics we have:
+In which $E=e+\frac{1}{2}\|\mathbf{v}\|^2$ is the specific total energy, $H=E+p/\rho$ is the specific total enthalpy, and according to thermodynamics we have:
 
 ```math
 e=c_vT,
@@ -101,7 +101,7 @@ where $p$ is `physics.gradient.weight_power` (default `1.0`, which is the classi
 \underbrace{
 \begin{bmatrix}
 \vdots & \vdots & \vdots \\
-\Delta x_{ij} & \Delta y_{ij} & \Delta z_{ij} \\
+w_{ij}\Delta x_{ij} & w_{ij}\Delta y_{ij} & w_{ij}\Delta z_{ij} \\
 \vdots & \vdots & \vdots
 \end{bmatrix} }_{\mathbf{A}_w} \nabla W_{q,i} = \underbrace{\begin{bmatrix}
 \vdots \\
@@ -110,10 +110,10 @@ w_{ij}\cdot(W_{q,j} - W_{q,i}) \\
 \end{bmatrix}}_{\mathbf{b}_w}
 ```
 
-To circumvent the solution of the normal equation (which squares the conditional number and may cause numerical problems), we perform QR factorization (by Modified Gram-Schmidt orthogonalization, see [`wlsq.jl`](https://github.com/NCC79601/Euler3DImplicit/blob/main/src/discretization/wlsq.jl#L14) for more details) of $\mathbf{A}_w$:
+To circumvent the solution of the normal equation (which squares the condition number and may cause numerical problems), we perform QR factorization (by Modified Gram-Schmidt orthogonalization, see [`wlsq.jl`](https://github.com/NCC79601/Euler3DImplicit/blob/main/src/discretization/wlsq.jl#L14) for more details) of $\mathbf{A}_w$:
 
 ```math
-[\mathbf{A}_w]_{ \mathcal{N}(i) \times 3 } = [\mathbf{Q}_w]_{ \mathcal{N}(i) \times 3 } [\mathbf{R}_w]_{ 3 \times 3 }
+[\mathbf{A}_w]_{ |\mathcal{N}(i)| \times 3 } = [\mathbf{Q}_w]_{ |\mathcal{N}(i)| \times 3 } [\mathbf{R}_w]_{ 3 \times 3 }
 ```
 
 The expressions for elements of matrix $\mathbf{Q}_w$ and $\mathbf{R}_w$ can be found in [blazek2015; pp. 152-154](@cite). After some algebra, it can be shown that the least-square solution of the over-constrained system is:
@@ -134,7 +134,7 @@ w_{ij}\cdot(W_{q,j} - W_{q,i}) \\
 \end{aligned}
 ```
 
-where $\mathbf{q}_{w,j}$ represents the $j$-th column vector of $\mathbf{Q}_w^\mathsf{T}$. Note that the underbraced part is only associated with the coordinates of the nodes, and is identical for all primitive variables. Therefore, a wise choice is to precomputes the linear stencil weights $\mathbf{c}_{ij} \in \mathbb{R}^3$ via Modified Gram-Schmidt QR factorization and reuse it for all reconstruction operations at node $i$, yielding:
+where $\mathbf{q}_{w,j}$ represents the $j$-th column vector of $\mathbf{Q}_w^\mathsf{T}$. Note that the underbraced part is only associated with the coordinates of the nodes, and is identical for all primitive variables. Therefore, a wise choice is to precompute the linear stencil weights $\mathbf{c}_{ij} \in \mathbb{R}^3$ via Modified Gram-Schmidt QR factorization and reuse it for all reconstruction operations at node $i$, yielding:
 
 ```math
 \nabla W_{q,i} = \sum_{j \in \mathcal{N}(i)} \mathbf{c}_{ij} (W_{q,j} - W_{q,i}),
@@ -152,14 +152,14 @@ Left and right primitive states at the edge midpoint $\mathbf{x}_{ij} = \frac{1}
 \mathbf{W}_R = \mathbf{W}_j + \boldsymbol{\Psi}_j \odot \left(\nabla\mathbf{W}_j \cdot \frac{\mathbf{x}_i - \mathbf{x}_j}{2}\right),
 ```
 
-with component-wise positivity guard falling back to 1st-order $\mathbf{W}_i$ (or $\mathbf{W}_j$) if reconstructed density or pressure becomes non-positive.
+with a positivity guard falling back to 1st-order $\mathbf{W}_i$ (or $\mathbf{W}_j$) if reconstructed density or pressure becomes non-positive.
 
 Following the convention of multidimensional limiters, we let
 
 ```math
-\Delta_{+,q} = \max_{k \in \mathcal{N}(i)} \{W_{q,k} - W_{q,i} \},
+\Delta_{+,q} = \max_{k \in \mathcal{N}(i) \cup \{i\}} \{W_{q,k} - W_{q,i} \},
 \qquad
-\Delta_{-,q} = \min_{k \in \mathcal{N}(i)} \{ W_{q,k} - W_{q,i} \}
+\Delta_{-,q} = \min_{k \in \mathcal{N}(i) \cup \{i\}} \{ W_{q,k} - W_{q,i} \}
 ```
 
 and the unconstrained edge projection for edge $(i,j)$ be $\Delta_j = \nabla W_{q,i} \cdot (\mathbf{x}_j - \mathbf{x}_i) / 2$. Setting $\Delta_p$ to the active upper/lower bound (decided by the sign of $\Delta_j$) and $\Delta_m = \Delta_j$, let $a = |\Delta_p|$, $b = |\Delta_m|$. If $a \ge 2b$, then $\phi = 1$; otherwise:
@@ -180,7 +180,7 @@ and the unconstrained edge projection for edge $(i,j)$ be $\Delta_j = \nabla W_{
 \epsilon_2 = \max\!\left\{(K \Delta x_i)^3,\, \epsilon_{\mathrm{floor}}\right\},
 ```
 
-where $\Delta x_i = V_i^{1/3}$ and $\Psi_{q,i} = \min_{j \in \mathcal{N}(i)} \phi(\Delta_p, \Delta_m; \epsilon)$. Both $\nabla\mathbf{W}$ and $\boldsymbol{\Psi}$ are halo-exchanged across MPI partitions prior to flux integration.
+where $\Delta x_i = (6 V_i / \pi)^{1/3}$ and $\Psi_{q,i} = \min_{j \in \mathcal{N}(i)} \phi(\Delta_p, \Delta_m; \epsilon)$. Both $\nabla\mathbf{W}$ and $\boldsymbol{\Psi}$ are halo-exchanged across MPI partitions prior to flux integration.
 
 For more information about Nishikawa limiters, see [nishikawa2022new](@cite); Venkatakrishnan limiters, see [venkatakrishnan1993accuracy](@cite).
 
@@ -208,7 +208,7 @@ The star-state vectors $\mathbf{U}_{*K}$ can be expressed as (see [toro2013; p. 
 u_K+(S_*-q_K)n_x \\
 v_K+(S_*-q_K)n_y \\
 w_K+(S_*-q_K)n_z \\
-\frac{E_K}{\rho_K}+(S_*-q_K)\left[S_*+\frac{p_K}{\rho_K(S_K-q_K)}\right]
+E_K+(S_*-q_K)\left[S_*+\frac{p_K}{\rho_K(S_K-q_K)}\right]
 \end{bmatrix}.
 ```
 

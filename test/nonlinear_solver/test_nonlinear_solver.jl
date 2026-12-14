@@ -72,7 +72,12 @@ using Euler3DImplicit: MPI, SVector, YAML, _kelley_quadratic_step,
         @test _should_rebuild_preconditioner(lag_fix, 1, 0, 0.5, 0.5, r_ok, 10, 1000, false)
         @test !_should_rebuild_preconditioner(
             lag_fix, 3, 1, 0.7, 0.5, r_ok, 10, 1000, false)
+        @test !_should_rebuild_preconditioner(
+            lag_fix, 3, 1, 2.0, 0.5, r_deg, 10, 1000, false)
         @test _should_rebuild_preconditioner(lag_fix, 6, 1, 0.7, 0.5, r_ok, 10, 1000, false)
+        @test _should_rebuild_preconditioner(
+            lag_fix, 3, 1, 0.7, 0.5, r_bad, 10, 1000, false)
+        @test _should_rebuild_preconditioner(lag_fix, 3, 1, 0.7, 0.5, r_ok, 10, 1000, true)
         @test _should_rebuild_preconditioner(
             NoLagging(), 3, 1, 0.6, 0.5, r_ok, 10, 1000, false)
 

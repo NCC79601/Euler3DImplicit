@@ -59,7 +59,7 @@ julia --project=. scripts/run.jl examples/bump_channel_flow/bump_channel_flow_co
 
 Config: `examples/bump_channel_flow_refine/bump_channel_flow_refine_config.yml`
 
-- Adds `inlet_mdot`, `outlet_mdot`, `bump_drag`, `inlet_p0`, `outlet_p0`, `total_pressure_ratio`, and `max_mach_ks` monitors, with `adjoint: true` objectives (`bump_drag`, `total_pressure_ratio`).
+- Adds `inlet_mass_flow_raw`, `inlet_mass_flow`, `outlet_mass_flow`, `bump_drag`, `inlet_p0`, `outlet_p0`, `total_pressure_ratio`, and `max_mach_ks` monitors, with `adjoint: true` objectives (`bump_drag`, `total_pressure_ratio`).
 - Exports primal `.pvtu`, `monitors.yml`, `adjoint_meta.yml`, `adjoint_derivatives.{yml,csv}`, and adjoint `.pvtu` (`ψ` and `dJ/dX` vector fields).
 
 Run on 4 MPI ranks:

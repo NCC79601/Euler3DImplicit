@@ -63,7 +63,7 @@ Then you can visit `http://127.0.0.1:8050` (or simply `http://localhost:8050`) i
 ## Testing & Coverage
 
 ```bash
-# Fast tier (format + Aqua/JET + 12 serial unit & invariant suites)
+# Fast tier (Aqua/JET + 12 serial unit & invariant suites)
 E3DI_TEST_SUITE=fast julia --project=. -e 'using Pkg; Pkg.test()'
 
 # Full tier (serial + all 6 1/2/4-rank MPI workers)

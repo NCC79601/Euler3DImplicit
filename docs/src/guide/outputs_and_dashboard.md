@@ -15,7 +15,7 @@ All solver outputs are written on MPI rank 0 to `output.directory` (with distrib
 | `adjoint_history.csv` | Discrete adjoint runs | Per-objective GMRES / Adjoint-PTC residual history (`objective,iter,abs_residual,rel_residual,ptc_step,cfl,wall_time_s`). |
 | `adjoint_meta.yml` | Discrete adjoint runs | Atomically updated YAML metadata for the adjoint stage (`status`: `Running`/`CONVERGED`/`PARTIAL`/`FAILED`, `n_objectives`, `n_converged`, `total_gmres_iters`, per-objective summary). |
 | `adjoint_derivatives.yml` & `.csv` | Discrete adjoint runs (`derivative_file != ""`) | Scalar non-geometric boundary-condition total derivatives $\mathrm{d}J/\mathrm{d}\boldsymbol{\alpha}_{\mathrm{bc}}$ in physical units. |
-| `<vtk_prefix>.vtu` / `.pvtu` | `output.write_vtk: true` | Dimensional primal fields: `Density`, `Velocity`, `VelocityMag`, `Pressure`, `Temperature`, `Mach`, `TotalPressure`, `TotalTemperature`, `Entropy`, `Rank`. |
+| `<vtk_prefix>.vtu` / `.pvtu` | `output.write_vtk: true` | Dimensional primal fields: `Density`, `Velocity`, `Pressure`, `Temperature`, `Mach`, `TotalPressure`, `TotalTemperature`, `Rank`. |
 | `<adj_vtk_prefix>.vtu` / `.pvtu` | `solver.adjoint.export_vtk: true` | Adjoint state components `<obj>_psi_{rho,rhou,rhov,rhow,rhoE}`, volumetric shape derivative vectors `<obj>_dJ_dX`, and magnitudes `<obj>_dJ_dX_mag`. |
 
 ## Convergence History Schemas

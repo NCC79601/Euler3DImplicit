@@ -33,7 +33,7 @@ Optional simulation metadata block.
 
 ## `mesh`
 
-Mesh zones and periodic/interface topology definitions. See [Spatial Discretization](@ref theory_spatial) and [Linear Solver & Parallelism](@ref theory_linear).
+Mesh zones and periodic/interface topology definitions. See [Spatial Discretization](@ref theory_spatial) and [Linear Solver](@ref theory_linear).
 
 ### `mesh.zones[]` (required, non-empty list)
 
@@ -43,7 +43,7 @@ Mesh zones and periodic/interface topology definitions. See [Spatial Discretizat
 | `mesh_file` | `String` | *required* | Path to mesh file (resolved relative to the YAML config file directory if relative). |
 | `mesh_reader` | `String` | *required* | Mesh reader component name (`StarCGNS`). |
 | `reader_properties` | `Dict` | `nothing` | Optional reader-specific property mapping. |
-| `unit` | `String` | `"m"` | Length unit of stored coordinates (`"m"`, `"mm"`, `"cm"`, `"in"`, `"ft"`), converted to meters via `unit_scale`. |
+| `unit` | `String` | `"m"` | Length unit of stored coordinates (`"m"`, `"mm"`, `"cm"`, `"in"`), converted to meters via `unit_scale`. |
 
 ### `mesh.interfaces[]` (optional list)
 
@@ -73,7 +73,7 @@ Governing equations, thermodynamics, spatial discretization, boundary conditions
 
 ### `physics.reference_state` (optional)
 
-Reference scales for internal nondimensionalization (see [Linear Solver & Parallelism](@ref theory_linear)):
+Reference scales for internal nondimensionalization (see [Linear Solver](@ref theory_linear)):
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -136,7 +136,7 @@ Linear solver, nonlinear Newton-PTC solver, parallel process hint, and discrete 
 
 ### `solver.linear_solver` (required)
 
-See [Linear Solver & Parallelism](@ref theory_linear).
+See [Linear Solver](@ref theory_linear).
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -151,7 +151,7 @@ See [Linear Solver & Parallelism](@ref theory_linear).
 
 ### `solver.nonlinear_solver` (required)
 
-See [Nonlinear Solver & Globalization](@ref theory_nonlinear).
+See [Nonlinear Solver](@ref theory_nonlinear).
 
 | Subsection / Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |

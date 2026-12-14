@@ -10,13 +10,13 @@ u_{\mathrm{ref}} = \sqrt{R_{\mathrm{dim}}\,T_{\mathrm{ref}}}, \qquad
 t_{\mathrm{ref}} = \frac{L_{\mathrm{ref}}}{u_{\mathrm{ref}}}.
 ```
 
-where $p_\text{ref},T_\text{ref}$ are derived from inlet BC, and $L_\text{ref}$ is the maximum edge length of the enclosing AABB, and $R_\text{dim}$ is the dimensional gas constant. Selecting $\rho_{\mathrm{ref}} = \frac{p_{\mathrm{ref}}}{R_{\mathrm{dim}}\,T_{\mathrm{ref}}}$ gives nondimensional gas constant $R^* = 1.0$, leaving the ideal-gas EOS and Euler flux form-invariant while balancing magnitudes across density, momentum, and total energy (all to the magnitude of $O(1)$, ideally speaking) for linear and nonlinear solvers. Solution outputs (VTK, monitors, derivatives) convert back to dimensional SI units.
+where $p_\text{ref}, T_\text{ref}$ are either manually specified or automatically inferred (in priority order `farfield` $\to$ `inlet` $\to$ `supersonic_inlet` $\to$ `uniform` IC), $L_\text{ref}$ is the maximum edge length of the enclosing AABB (unless manually specified), and $R_\text{dim}$ is the dimensional gas constant. Selecting $\rho_{\mathrm{ref}} = \frac{p_{\mathrm{ref}}}{R_{\mathrm{dim}}\,T_{\mathrm{ref}}}$ and $u_{\mathrm{ref}} = \sqrt{R_{\mathrm{dim}}\,T_{\mathrm{ref}}}$ gives nondimensional gas constant $R^* = 1.0$ and $p_{\mathrm{ref}} = \rho_{\mathrm{ref}} u_{\mathrm{ref}}^2$, leaving the ideal-gas EOS and Euler flux form-invariant while balancing magnitudes across density, momentum, and total energy (all to the magnitude of $O(1)$, ideally speaking) for linear and nonlinear solvers. Solution outputs (VTK, monitors, derivatives) convert back to dimensional SI units.
 
 ## MPI Domain Decomposition & Reordering
 
 1. **Periodic Vertex Contraction & `Metis.jl`**: Periodic master/slave pairs are contracted into single vertices in the dual graph prior to `Metis.jl` partitioning. Master and slave vertices are always co-located on the same rank, eliminating inter-rank periodic communication and keeping the block-ILU(0) coupling local.
 2. **Element-Based 1-Ring Halo + Periodic Ghost `HaloPlan`**: After partitioning elements by vertex ownership, each rank builds an element-based 1-ring halo and appends periodic ghost columns at indices `n_owned + 1 : n_local`. [`HaloPlan`](@ref) stores symmetric send/recv tables and local periodic index mappings used for both forward `halo_exchange!` and reverse `halo_accumulate!`.
-3. **`SymRCM.jl` Vertex Reordering**: Owned vertices `1:n_owned` are reordered via Reverse Cuthill-McKee via `SymRCM.jl` to minimize sparse matrix bandwidth and ILU(0) fill-in error, while keeping halo/ghost slots contiguous at the tail of the `5 × n_local` array.
+3. **`SymRCM.jl` Vertex Reordering**: Owned vertices `1:n_owned` are reordered using Reverse Cuthill-McKee via `SymRCM.jl` to minimize sparse matrix bandwidth and ILU(0) fill-in error, while keeping halo/ghost slots contiguous at the tail of the `5 × n_local` array.
 
 ## Matrix-Free Jacobian-Vector Products
 
@@ -26,7 +26,7 @@ At each Newton iteration, the linear system for Newton step $\Delta\mathbf{U}$ i
 \left[\operatorname{diag}\!\left(\frac{V_i}{\Delta\tau_i} I_5\right) + \frac{\partial\mathbf{R}_2}{\partial\mathbf{U}}\right] \Delta\mathbf{U} = -\mathbf{R}_2(\mathbf{U}),
 ```
 
-where $\mathbf{R}_2$ is the full 2nd-order spatial residual. In [`jvp_operator.jl`](https://github.com/NCC79601/Euler3DImplicit/blob/docs/manual-review/src/linear_solver/jvp_operator.jl#L78), exact matrix-vector product is computed via forward-mode `Enzyme`:
+where $\mathbf{R}_2$ is the full 2nd-order spatial residual. In [`jvp_operator.jl`](https://github.com/NCC79601/Euler3DImplicit/blob/main/src/linear_solver/jvp_operator.jl#L78), exact matrix-vector product is computed via forward-mode `Enzyme`:
 
 ```math
 Jv = \left.\frac{\mathrm{d}}{\mathrm{d}\epsilon}\mathbf{R}_2(\mathbf{U} + \epsilon v)\right|_{\epsilon = 0} + \frac{V}{\Delta\tau} v,
@@ -67,8 +67,6 @@ thus preserving the true unpreconditioned residual norm $\|\mathbf{R} + J\Delta\
 ## Forcing Term in Inexact Newton Method
 
 When `convergence_criteria.method = "eisenstat_walker"`, the inexact-Newton forcing term $\eta_k$ is updated via Choice 2 of the Eisenstat-Walker method [kelley2003; p. 63](@cite):
-
-<!-- TODO: this is somewhat different from Kelley's book? -->
 
 ```math
 \eta_{\mathrm{raw}} = \gamma_{\mathrm{ew}} \left(\frac{\|\mathbf{R}_k\|_2}{\|\mathbf{R}_{k-1}\|_2}\right)^{\alpha_{\mathrm{ew}}}, \qquad

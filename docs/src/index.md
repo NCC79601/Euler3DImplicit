@@ -21,7 +21,7 @@
   - Non-monotone backtracking line search with Gaussian low-CFL rise envelope, 3-point quadratic step prediction, positivity/relative-change safeguards, 1st-order warm-start, adaptive preconditioner lagging, and limiter freezing.
 - **Physical Monitors & Discrete Adjoint Solver**:
   - Composite monitors evaluated in SI physical units, supporting basic algebraic operations including shift-stabilized Kreisselmeier-Steinhauser (KS) smooth extrema.
-  - Discrete adjoint solver custom reversible MPI `EnzymeRules`, transpose Point-Block ILU(0), Adjoint-PTC defect-correction stabilization (although not tested yet), and geometric ($\mathrm{d}J/\mathrm{d}\mathbf{X}$) + boundary-parameter ($\mathrm{d}J/\mathrm{d}\boldsymbol{\alpha}_{\mathrm{bc}}$) derivatives verified against Forward-AD and central finite differences.
+  - Discrete adjoint solver with custom reversible MPI `EnzymeRules`, transpose Point-Block ILU(0), Adjoint-PTC defect-correction stabilization (although not tested yet), and geometric ($\mathrm{d}J/\mathrm{d}\mathbf{X}$) + boundary-parameter ($\mathrm{d}J/\mathrm{d}\boldsymbol{\alpha}_{\mathrm{bc}}$) derivatives verified against Forward-AD and central finite differences.
 - **Extensibility & Live Diagnostics**:
   - [`InteractiveUtils.subtypes`](https://docs.julialang.org/en/v1/stdlib/InteractiveUtils/#InteractiveUtils.subtypes)-based self-discovering YAML configuration system, structured logs (`solver.log`, `adjoint_solver.log`), terminal Unicode Braille convergence plots, `.vtu`/`.pvtu` export for ParaView, and a modular Dash live monitoring app.
 
@@ -49,5 +49,5 @@ println("Converged: ", sim.result.converged, ", final rel_R = ", sim.result.fina
 - **[Julia API & Extensions](@ref julia_api)**: Programmatic `solve` workflow and adding new config-driven field quantities, limiters, fluxes, or boundary conditions.
 - **[Outputs & Live Dashboard](@ref outputs_and_dashboard)**: Reference for logs, CSV convergence histories, YAML summaries (`solver_meta.yml`, `adjoint_meta.yml`, `monitors.yml`, `adjoint_derivatives.yml`), ParaView `.pvtu`/`.vtu` fields, and the Dash dashboard.
 - **[Configuration Reference](@ref configuration_reference)**: Complete YAML schema reference cross-linked to the underlying numerical theory.
-- **Theory & Algorithms**: Mathematical derivations for [Spatial Discretization](@ref theory_spatial), [Boundary Conditions](@ref theory_bc), [Linear Solver & Parallelism](@ref theory_linear), [Nonlinear Solver & Globalization](@ref theory_nonlinear), [Monitors](@ref theory_monitors), and [Discrete Adjoint](@ref theory_adjoint).
+- **Theory & Algorithms**: Mathematical derivations for [Spatial Discretization](@ref theory_spatial), [Boundary Conditions](@ref theory_bc), [Linear Solver](@ref theory_linear), [Nonlinear Solver](@ref theory_nonlinear), [Monitors](@ref theory_monitors), and [Discrete Adjoint](@ref theory_adjoint).
 - **[Public API](@ref public_api)** and **Developer Guide** ([Architecture & AD Invariants](@ref dev_architecture), [Testing & Coverage](@ref dev_testing)).

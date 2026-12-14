@@ -25,7 +25,7 @@ Here we treat vector $\mathbf{n}$ as the $+x$ direction for the localized 1D Rie
 \mathcal{R}^+ = q_{n,i} + \frac{2}{\gamma - 1} a_i, \qquad q_{n,i} = \mathbf{v}_i \cdot \mathbf{n}, \qquad \cos\theta = \max\{-\mathbf{d}\cdot\mathbf{n},\, 10^{-6}\}.
 ```
 
-Using constant total enthalpy $c_p T_0 = \gamma R T_0 = a_0^2 = a_b^2 + \frac{\gamma - 1}{2} \|\mathbf{v}_b\|_2^2$ with $\mathbf{v}_b = u_b \mathbf{d}$ and $u_{n,b} = -u_b \cos\theta$, eliminating $u_b$ yields a quadratic equation whose physical root for the boundary sound speed is:
+Using constant total enthalpy $(\gamma - 1) c_p T_0 = \gamma R T_0 = a_0^2 = a_b^2 + \frac{\gamma - 1}{2} \|\mathbf{v}_b\|_2^2$ with $\mathbf{v}_b = u_b \mathbf{d}$ and $q_{n,b} = -u_b \cos\theta$, eliminating $u_b$ yields a quadratic equation whose physical root for the boundary sound speed is:
 
 ```math
 a_b = \min\!\left\{\frac{(\gamma - 1)\mathcal{R}^+ + \cos\theta \sqrt{\max\!\left\{(\gamma - 1)\left[\left((\gamma - 1)\cos^2\theta + 2\right)a_0^2 - \frac{(\gamma - 1)^2}{2}(\mathcal{R}^+)^2\right],\, 10^{-12} a_0^2\right\}}}{(\gamma - 1)\cos^2\theta + 2},\, a_0\right\}.
@@ -54,7 +54,7 @@ p_b = p_0 \left(\frac{a_b}{a_0}\right)^{\frac{2\gamma}{\gamma - 1}},
 ```
 
 !!! note "Note"
-    It should be noted that in [blazek2015; pp. 268-269](@cite), the author stated that the "outgoing" Riemann invariant is calculated as $\mathcal{R}^{-}=q_{n,i}-\frac{2}{\gamma-1}a_i$, and that is incorrect. However, if we substitude $-\mathcal{R}^{-}$ with $\mathcal{R}^+$ in [blazek2015; p. 268, eq. (8.33)](@cite), then we recover the correct expression shown above.
+    It should be noted that in [blazek2015; pp. 268-269](@cite), the author stated that the "outgoing" Riemann invariant is calculated as $\mathcal{R}^{-}=q_{n,i}-\frac{2}{\gamma-1}a_i$, and that is incorrect. However, if we substitute $-\mathcal{R}^{-}$ with $\mathcal{R}^+$ in [blazek2015; p. 268, eq. (8.33)](@cite), then we recover the correct expression shown above.
 
 ## Supersonic Inlet (`supersonic_inlet`)
 
@@ -97,7 +97,7 @@ There are different methods to specify the outlet pressure:
   where $\beta_{\mathrm{blend}}$ is `profile_blend` (default `0.1`). When $\beta_{\mathrm{blend}} = 0$, the zero-mean pressure shape is preserved unconstrained (zero null-mode damping along the outlet); small positive $\beta_{\mathrm{blend}} \in [0.1, 0.3]$ smoothly anchors high-wavenumber outlet pressure noise while preserving physical cross-channel pressure gradients (such as radial equilibrium in turbomachinery or curved-wall channels).
 
 !!! warning "Warning"
-     The introduction of blending factor $\beta_\text{blend}$ is incorrect, and the code shall also be reviewed and corrected. <!--TODO-->
+     The introduction of blending factor $\beta_\text{blend}$ is incorrect, and the code shall also be reviewed and corrected.
 
 ## Characteristic Farfield (`farfield`)
 

@@ -223,9 +223,10 @@ function _evaluate_active_residual_and_objective!(
     return is_root ? act.topo_vals[ctx.obj_topo_idx] : zero(T)
 end
 
-# Implicit-function derivative functional: J(U, X, α_bc) - ψᵀ R(U, X, α_bc), whose
-# reverse-AD derivative at fixed U yields dJ/dx = ∂J/∂x - ψᵀ ∂R/∂x.
-function _total_derivative_eval(
+# Adjoint Lagrangian: L(x, α_bc) = J(U, x, α_bc) - ψᵀ R(U, x, α_bc).
+# Holding U and ψ fixed, reverse-mode AD directly yields total derivatives
+# dJ/dx = ∂L/∂x and dJ/dα_bc = ∂L/∂α_bc.
+function _evaluate_lagrangian(
         coords_dim::Matrix{T},
         α_bc::Vector{T},
         act::AdjointActiveBuffers{T},
@@ -338,7 +339,7 @@ function _compute_total_derivatives!(
 
     Enzyme.autodiff(
         Reverse,
-        _total_derivative_eval,
+        _evaluate_lagrangian,
         Active,
         Duplicated(coords_dim, dX),
         Duplicated(α_bc, dα_bc),

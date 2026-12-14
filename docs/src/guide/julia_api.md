@@ -73,7 +73,7 @@ mon_mgr = MonitorManager(dmesh, disc, cfg, comm)
 # perform primal solution
 result = solve_steady!(U, disc, ws, cfg, comm; monitor_manager = mon_mgr)
 
-# perfrom adjoint solution
+# perform adjoint solution
 adj_results = solve_adjoints!(U, dmesh, disc, ws, mon_mgr, cfg, comm)
 ```
 
@@ -112,7 +112,7 @@ Euler3DImplicit.field_reference_scale(::KineticEnergyField, ref::ReferenceScales
 end
 ```
 
-Once evaluated in the Julia session, the `monitors:` entries with `field: kinetic_energy`  in the configuration file resolve automatically. When unsupported configurations are specified in the config file, the solver will throw a `ConfigError`, displaying a list of supported options by utilizing [`available_names`](@ref)`(AbstractFieldQuantity)`, in which `"kinetic_energy"` has been automatically appended. This mechanism makes the extension of the functionality as a easy, elegant, one-shot task, without the need of any other modifications of the existing code.
+Once evaluated in the Julia session, the `monitors:` entries with `field: kinetic_energy` in the configuration file resolve automatically. When unsupported configurations are specified in the config file, the solver will throw a `ConfigError`, displaying a list of supported options by utilizing [`available_names`](@ref)`(AbstractFieldQuantity)`, in which `"kinetic_energy"` has been automatically appended. This mechanism makes the extension of the functionality as an easy, elegant, one-shot task, without the need of any other modifications of the existing code.
 
 The same two-trait pattern (`config_name` + `from_config`) applies to:
 - [`AbstractLimiter`](@ref) (plus `limiter_phi` and `_limiter_eps_param`),
