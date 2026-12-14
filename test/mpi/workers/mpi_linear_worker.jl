@@ -6,6 +6,9 @@ using Euler3DImplicit: BlockILU0Preconditioner, JFNKLinearOperator, MPI, SVector
                        extract_partition_submeshes, factorize!, match_periodic_interfaces,
                        norm, partition_mesh, solve_linear_system!
 
+isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
+    include(joinpath(@__DIR__, "..", "..", "test_resources.jl"))
+
 function _fill_mpi_periodic_state!(U::Matrix{Float64}, disc::SpatialDiscretization)
     pitch_y = 0.3 / disc.ref.L_ref
     @inbounds for i in 1:(disc.n_owned)
@@ -136,16 +139,7 @@ function run_linear_worker()
     MPI.Init()
     try
         comm = MPI.COMM_WORLD
-        cfg_path = joinpath(
-            @__DIR__,
-            "..",
-            "..",
-            "..",
-            "examples",
-            "bump_channel_flow",
-            "bump_channel_flow_config.yml"
-        )
-        cfg_uniform = load_config(cfg_path)
+        cfg_uniform = load_config(BUMP_FLOW_CONFIG)
         _check_mpi_linear_mode(cfg_uniform, comm, "uniform_outlet")
 
         bcs_avg = AbstractBoundaryCondition[

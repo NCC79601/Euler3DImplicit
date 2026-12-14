@@ -3,6 +3,9 @@ using Euler3DImplicit: MPI, SVector, build_local_distributed_mesh, compute_resid
                        compute_residual_2nd!, extract_partition_submeshes,
                        match_periodic_interfaces, partition_mesh
 
+isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
+    include(joinpath(@__DIR__, "..", "..", "test_resources.jl"))
+
 function _eval_and_check(cfg::SimulationConfig, comm::MPI.Comm, mode_tag::String)
     rank = MPI.Comm_rank(comm)
     dmesh = distribute_mesh(cfg, comm)
@@ -98,16 +101,7 @@ function run_residual_worker()
     MPI.Init()
     try
         comm = MPI.COMM_WORLD
-        cfg_path = joinpath(
-            @__DIR__,
-            "..",
-            "..",
-            "..",
-            "examples",
-            "bump_channel_flow",
-            "bump_channel_flow_config.yml"
-        )
-        cfg_uniform = load_config(cfg_path)
+        cfg_uniform = load_config(BUMP_FLOW_CONFIG)
         _eval_and_check(cfg_uniform, comm, "uniform_outlet")
 
         # Also test area-weighted average static pressure outlet mode under MPI

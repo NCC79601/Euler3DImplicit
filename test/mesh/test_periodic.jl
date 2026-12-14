@@ -2,6 +2,9 @@ using Test
 using Euler3DImplicit: CGNS_TRI_3, SVector, match_periodic_interfaces,
                        match_translational_periodic
 
+isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
+    include(joinpath(@__DIR__, "..", "test_resources.jl"))
+
 @testset "Translational Periodic Matching" begin
     @testset "Synthetic Patch Matching & Bijection Guard" begin
         # 2x2 vertices on y = 0.0 (nodes 1..4) and y = 0.5 (nodes 5..8)
@@ -50,15 +53,7 @@ using Euler3DImplicit: CGNS_TRI_3, SVector, match_periodic_interfaces,
     end
 
     @testset "Bump Channel Flow CGNS Periodic Matching" begin
-        cfg_path = joinpath(
-            @__DIR__,
-            "..",
-            "..",
-            "examples",
-            "bump_channel_flow",
-            "bump_channel_flow_config.yml"
-        )
-        cfg = load_config(cfg_path)
+        cfg = load_config(BUMP_FLOW_CONFIG)
         mesh = read_mesh(cfg)
         mappings = match_periodic_interfaces(mesh, cfg)
 

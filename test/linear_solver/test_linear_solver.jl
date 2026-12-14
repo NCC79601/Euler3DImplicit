@@ -9,6 +9,9 @@ using Euler3DImplicit: BlockILU0Preconditioner, CGNS_TETRA_4, CGNS_TRI_3,
                        ldiv!, match_periodic_interfaces, norm, partition_mesh,
                        solve_linear_system!
 
+isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
+    include(joinpath(@__DIR__, "..", "test_resources.jl"))
+
 function _make_single_tet_raw()
     coords = [0.0 1.0 0.0 0.0
               0.0 0.0 1.0 0.0
@@ -69,15 +72,7 @@ function _make_perturbation_vector(disc::SpatialDiscretization)
 end
 
 @testset "Linear Solver: CFL Method 2, Block J1, ILU(0), JVP & GMRES" begin
-    cfg_path = joinpath(
-        @__DIR__,
-        "..",
-        "..",
-        "examples",
-        "bump_channel_flow",
-        "bump_channel_flow_config.yml"
-    )
-    cfg = load_config(cfg_path)
+    cfg = load_config(BUMP_FLOW_CONFIG)
     mesh = read_mesh(cfg)
     mappings = match_periodic_interfaces(mesh, cfg)
     red, part = partition_mesh(mesh, mappings, 1)

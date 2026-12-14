@@ -3,11 +3,11 @@ using Euler3DImplicit
 using Euler3DImplicit: MPI, SVector, YAML, dot, evaluate_monitors, nondim_primitive, norm,
                        parse_monitors, resolve_monitors, total_enthalpy
 
+isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
+    include(joinpath(@__DIR__, "..", "test_resources.jl"))
+
 @testset "Monitors: Field Quantities, Integrals, KS & Composite DAG" begin
-    cfg_path = joinpath(
-        @__DIR__, "..", "..", "examples", "bump_channel_flow", "bump_channel_flow_config.yml"
-    )
-    base_cfg = load_config(cfg_path)
+    base_cfg = load_config(BUMP_FLOW_CONFIG)
     dmesh = distribute_mesh(base_cfg, MPI.COMM_NULL)
     disc = build_spatial_discretization(dmesh, base_cfg, MPI.COMM_NULL)
     ref = disc.ref

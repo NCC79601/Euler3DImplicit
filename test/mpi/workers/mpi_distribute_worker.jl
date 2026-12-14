@@ -1,6 +1,9 @@
 using Euler3DImplicit
 using Euler3DImplicit: MPI, compute_gcl_residuals
 
+isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
+    include(joinpath(@__DIR__, "..", "..", "test_resources.jl"))
+
 function run_worker()
     MPI.Init()
     try
@@ -8,16 +11,7 @@ function run_worker()
         rank = MPI.Comm_rank(comm)
         n_ranks = MPI.Comm_size(comm)
 
-        cfg_path = joinpath(
-            @__DIR__,
-            "..",
-            "..",
-            "..",
-            "examples",
-            "bump_channel_flow",
-            "bump_channel_flow_config.yml"
-        )
-        cfg = load_config(cfg_path)
+        cfg = load_config(BUMP_FLOW_CONFIG)
         dmesh = distribute_mesh(cfg, comm)
 
         @assert dmesh.rank == rank

@@ -3,16 +3,11 @@ using Euler3DImplicit: build_local_distributed_mesh, compute_gcl_residuals,
                        compute_median_dual, extract_partition_submeshes,
                        match_periodic_interfaces, n_edges, partition_mesh
 
+isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
+    include(joinpath(@__DIR__, "..", "test_resources.jl"))
+
 @testset "Metis Partitioning, 1-Ring Halo & RCMK" begin
-    cfg_path = joinpath(
-        @__DIR__,
-        "..",
-        "..",
-        "examples",
-        "bump_channel_flow",
-        "bump_channel_flow_config.yml"
-    )
-    cfg = load_config(cfg_path)
+    cfg = load_config(BUMP_FLOW_CONFIG)
     mesh = read_mesh(cfg)
     mappings = match_periodic_interfaces(mesh, cfg)
     _, serial_geom = compute_median_dual(mesh)

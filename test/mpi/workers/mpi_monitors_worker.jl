@@ -3,21 +3,15 @@ using Euler3DImplicit: MPI, SVector, build_local_distributed_mesh, evaluate_moni
                        extract_partition_submeshes, match_periodic_interfaces,
                        parse_monitors, partition_mesh, resolve_monitors
 
+isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
+    include(joinpath(@__DIR__, "..", "..", "test_resources.jl"))
+
 function run_monitors_worker()
     MPI.Init()
     try
         comm = MPI.COMM_WORLD
         rank = MPI.Comm_rank(comm)
-        cfg_path = joinpath(
-            @__DIR__,
-            "..",
-            "..",
-            "..",
-            "examples",
-            "bump_channel_flow",
-            "bump_channel_flow_config.yml"
-        )
-        base_cfg = load_config(cfg_path)
+        base_cfg = load_config(BUMP_FLOW_CONFIG)
         mons = parse_monitors([
             Dict("name" => "p_in_int", "type" => "surface_integral", "field" => "pressure",
                 "patch_name" => ["FlowDomain.Inlet"]),

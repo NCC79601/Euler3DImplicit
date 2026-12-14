@@ -1,6 +1,9 @@
 using Test
 using Euler3DImplicit: SVector, parse_monitors
 
+isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
+    include(joinpath(@__DIR__, "..", "test_resources.jl"))
+
 # Define a dummy subtype in test scope to verify automatic subtype discovery.
 struct DummyTestLimiter <: AbstractLimiter
     alpha::Float64
@@ -58,15 +61,7 @@ Euler3DImplicit.field_unit(::TestCustomKineticField) = "J/kg"
     end
 
     @testset "Bump Channel Flow YAML Loading" begin
-        cfg_path = joinpath(
-            @__DIR__,
-            "..",
-            "..",
-            "examples",
-            "bump_channel_flow",
-            "bump_channel_flow_config.yml"
-        )
-        cfg = load_config(cfg_path)
+        cfg = load_config(BUMP_FLOW_CONFIG)
 
         @test cfg.metadata.name == "bump_channel_flow"
         @test length(cfg.mesh.zones) == 1
@@ -119,6 +114,7 @@ Euler3DImplicit.field_unit(::TestCustomKineticField) = "J/kg"
         @test cfg.solver.nonlinear_solver.ptc isa SwitchedEvolutionRelaxationConfig
         @test cfg.solver.nonlinear_solver.ptc.cfl_init ≈ 0.5
         @test cfg.solver.nonlinear_solver.ptc.cfl_max ≈ 1.0e6
+        @test cfg.solver.nonlinear_solver.ptc.min_growth_factor ≈ 1.0
         @test cfg.solver.nonlinear_solver.line_search isa BacktrackingLineSearchConfig
         @test cfg.solver.nonlinear_solver.line_search.use_quadratic_model == true
         @test cfg.solver.nonlinear_solver.line_search.max_rel_change ≈ 0.5
@@ -308,9 +304,7 @@ Euler3DImplicit.field_unit(::TestCustomKineticField) = "J/kg"
         @test mons[7] isa CompositeMonitorConfig && mons[7].monitor_type == "abs" &&
               mons[7].operands == ["inlet_mdot_raw"] && mons[7].output
 
-        base_cfg = load_config(joinpath(
-            @__DIR__, "..", "..", "examples", "bump_channel_flow", "bump_channel_flow_config.yml"
-        ))
+        base_cfg = load_config(BUMP_FLOW_CONFIG)
         @test !has_adjoint_monitors(base_cfg)
         cfg_with_mon = SimulationConfig(
             base_cfg.metadata, base_cfg.mesh, base_cfg.physics, base_cfg.solver,
@@ -423,5 +417,58 @@ Euler3DImplicit.field_unit(::TestCustomKineticField) = "J/kg"
             base_cfg.metadata, base_cfg.mesh, base_cfg.physics, base_cfg.solver,
             base_cfg.output, abs_bad
         ))
+    end
+
+    @testset "Constrained-PTC min_growth_factor & Example Config Schema Smoke" begin
+        ptc_default = Euler3DImplicit.parse_component(
+            AbstractPTCConfig,
+            "switched_evolution_relaxation",
+            Dict{String, Any}();
+            field = "ptc.method"
+        )
+        @test ptc_default.min_growth_factor ≈ 1.0
+
+        ptc_ramp = Euler3DImplicit.parse_component(
+            AbstractPTCConfig,
+            "switched_evolution_relaxation",
+            Dict{String, Any}("min_growth_factor" => 1.4, "max_growth_factor" => 10.0);
+            field = "ptc.method"
+        )
+        @test ptc_ramp.min_growth_factor ≈ 1.4
+
+        base_cfg = load_config(BUMP_FLOW_CONFIG)
+        for bad_ptc in (
+            SwitchedEvolutionRelaxationConfig(0.5, 0.1, 1.0e6, 1.0, 0.5, 10.0, 0.9),
+            SwitchedEvolutionRelaxationConfig(0.5, 0.1, 1.0e6, 1.0, 0.5, 5.0, 6.0)
+        )
+            nl_bad = NonlinearSolverConfig(
+                bad_ptc,
+                base_cfg.solver.nonlinear_solver.line_search,
+                base_cfg.solver.nonlinear_solver.preconditioner_lagging,
+                base_cfg.solver.nonlinear_solver.limiter_freezing,
+                base_cfg.solver.nonlinear_solver.first_order_startup,
+                base_cfg.solver.nonlinear_solver.convergence_criteria,
+                base_cfg.solver.nonlinear_solver.max_iterations
+            )
+            sol_bad = SolverConfig(
+                base_cfg.solver.parallel,
+                base_cfg.solver.linear_solver,
+                nl_bad,
+                base_cfg.solver.adjoint
+            )
+            @test_throws ConfigError validate_config(SimulationConfig(
+                base_cfg.metadata, base_cfg.mesh, base_cfg.physics, sol_bad,
+                base_cfg.output, base_cfg.monitors
+            ))
+        end
+
+        for case_dir in sort(readdir(EXAMPLES_DIR; join = true))
+            isdir(case_dir) || continue
+            for f in sort(readdir(case_dir; join = true))
+                endswith(f, "_config.yml") || continue
+                ex_cfg = load_config(f)
+                @test ex_cfg isa SimulationConfig
+            end
+        end
     end
 end

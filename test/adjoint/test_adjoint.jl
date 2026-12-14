@@ -11,6 +11,9 @@ using Euler3DImplicit: AdjointLinearOperator, BlockILU0Preconditioner,
                        recompute_geometry_and_wlsq!, solve_linear_system!,
                        transpose_block_csr, YAML
 
+isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
+    include(joinpath(@__DIR__, "..", "test_resources.jl"))
+
 function _make_adjoint_test_config(
         out_dir::AbstractString;
         p_out::Float64 = 80.0e3,
@@ -26,16 +29,7 @@ function _make_adjoint_test_config(
         cfl_init::Union{Nothing, Float64} = nothing,
         limiter_freezing::Union{Nothing, LimiterFreezingConfig} = nothing
 )::SimulationConfig
-    base_cfg = load_config(
-        joinpath(
-        @__DIR__,
-        "..",
-        "..",
-        "examples",
-        "bump_channel_flow",
-        "bump_channel_flow_config.yml"
-    )
-    )
+    base_cfg = load_config(BUMP_FLOW_CONFIG)
     bcs = AbstractBoundaryCondition[bc isa OutletBC ?
                                     OutletBC(
                                         bc.name,

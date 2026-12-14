@@ -2,15 +2,15 @@ using Test
 using Euler3DImplicit
 using Euler3DImplicit: MPI, n_cells
 
+isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
+    include(joinpath(@__DIR__, "..", "..", "test_resources.jl"))
+
 MPI.Init()
 comm = MPI.COMM_WORLD
 rank = MPI.Comm_rank(comm)
 n_ranks = MPI.Comm_size(comm)
 
-cfg_path = joinpath(
-    @__DIR__, "..", "..", "..", "examples", "bump_channel_flow", "bump_channel_flow_config.yml"
-)
-cfg = load_config(cfg_path)
+cfg = load_config(BUMP_FLOW_CONFIG)
 
 tmp_dir = rank == 0 ? mktempdir() : ""
 tmp_dir = MPI.bcast(tmp_dir, 0, comm)
