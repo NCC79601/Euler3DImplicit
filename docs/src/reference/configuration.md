@@ -109,8 +109,8 @@ Each entry specifies `name`, `type`, `patch_name` (`String` or `Vector{String}`)
 | :--- | :--- |
 | `"inlet"` | `total_pressure` (req, Pa), `total_temperature` (req, K), `velocity_direction: {method: "normal_to_patch" \| "vector", vector: [dx, dy, dz]}`. |
 | `"supersonic_inlet"` | `mach` (req), `pressure` (req, Pa), `temperature` (req, K), `direction: [dx, dy, dz]` (req). |
-| `"outlet"` | `static_pressure` (req, Pa), `backflow_temperature` (`300.0` K), `pressure_mode` (`"uniform"` or `"average"`), `profile_blend` (`0.1`, relaxation factor $\beta_{\mathrm{blend}} \in [0, 1]$ for `"average"` mode). |
-| `"slip_wall"` | *(none)* — inviscid Galerkin wall pressure force integration. |
+| `"outlet"` | `static_pressure` (req, Pa), `backflow_temperature` (`300.0` K, total temperature for normal backflow), `pressure_mode` (`"uniform"` default, or opt-in `"average"` which emits a `@warn` when paired with `adjoint: true`). |
+| `"slip_wall"` | *(none)* — inviscid linearly-exact median-dual wall pressure quadrature. |
 | `"farfield"` | `mach` (req), `pressure` (req, Pa), `temperature` (req, K), `direction: [dx, dy, dz]` (req), `method` (`"riemann"`; `"nrbc_1d"` reserved). |
 
 ### `physics.initial_conditions` (required)
@@ -141,13 +141,13 @@ See [Linear Solver](@ref theory_linear).
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `backend` | `String` | `"Julia_native"` | Linear solver backend (`"Julia_native"`). |
-| `solver` | `String` | `"GMRES"` | Krylov method (`"GMRES"`). |
+| `solver` | `String` | `"GMRES"` | Krylov method (`"GMRES"` or `"BiCGSTAB"`). |
 | `restart` | `Int` | `30` | GMRES restart subspace size $m$. |
-| `max_iterations` | `Int` | `1000` | Maximum GMRES iterations per linear solve. |
+| `max_iterations` | `Int` | `1000` | Maximum Krylov iterations per linear solve. |
 | `preconditioner.type` | `String` | *required* | `"ILU"`. |
 | `preconditioner.fillin_level` | `Int` | `0` | Point-block ILU fill level (`0`). |
 | `preconditioner.RAS_overlap` | `Int` | `0` | Restricted Additive Schwarz overlap (`0`). |
-| `convergence_criteria.method` | `String` | *required* | `"const_relative_residual_drop"` (`value`) or `"eisenstat_walker"` (`eta_init: 0.1`, `eta_max: 0.1`, `gamma: 0.9`, `alpha: 2.0`, `eta_min: 1e-6`). |
+| `convergence_criteria.method` | `String` | *required* | `"const_relative_residual_drop"` (`value`) or `"eisenstat_walker"` (`eta_init: 0.1`, `eta_max: 0.5`, `gamma: 0.9`, `alpha: 2.0`, `eta_min: 1e-12`). |
 
 ### `solver.nonlinear_solver` (required)
 
@@ -158,7 +158,7 @@ See [Nonlinear Solver](@ref theory_nonlinear).
 | `max_iterations` | `Int` | `1000` | Maximum Newton-PTC outer iterations. |
 | `convergence_criteria` | `Dict` | *required* | `method: "const_relative_residual_drop"`, `value: <Float64>` (drop in $\lVert\mathbf{R}\rVert_2 / \lVert\mathbf{R}_0\rVert_2$). |
 | `ptc.method` | `String` | `"switched_evolution_relaxation"` | CFL evolution law (`CFL_init: 0.5`, `CFL_min: min(0.1, CFL_init)`, `CFL_max: 1e6`, `beta: 1.0`, `shrink_on_failure: 0.5`, `max_growth_factor: 10.0`). |
-| `line_search` | `Dict` or `String` | `"backtracking"` | `alpha_init: 1.0`, `alpha_min: 1e-4`, `shrink: 0.5`, `max_steps: 10`, `c1: 1e-4`, `mu_rise: 1.5`, `cfl_ref: 10.0`, `nonmonotone_window: 5`, `max_rel_change: 0.5`, `use_quadratic_model: true`, `quadratic_safeguard: [0.1, 0.5]`. |
+| `line_search` | `Dict` or `String` | `"backtracking"` | `alpha_init: 1.0`, `alpha_min: 1e-4`, `shrink: 0.5`, `max_steps: 10`, `c1: 1e-4`, `max_rel_change: 0.5`, `use_quadratic_model: true`, `quadratic_safeguard: [0.1, 0.5]`. |
 | `preconditioner_lagging` | `Dict` | `"none"` | `"none"`, `"fixed_interval"` (`interval: 5`), or `"adaptive"` (`max_interval: 10`, `gmres_ratio_threshold: 1.5`, `gmres_abs_threshold: 40`, `cfl_ratio_threshold: 2.0`). |
 | `first_order_startup` | `Dict` | `enabled: false` | Optional 1st-order spatial warm-start (`enabled: false`, `max_iterations: 50`, `residual_threshold: 1e-2`, `cfl_max: 50.0`, `cfl_after_switch: 1.0`). |
 | `limiter_freezing` | `Dict` | `enabled: false` | Freeze limiter coefficients $\boldsymbol{\Psi}$ once `rel_R <= residual_threshold` (`enabled: false`, `residual_threshold: 1e-4`, `min_iterations: 20`). |
@@ -169,13 +169,17 @@ Automatically active whenever one or more items in `monitors:` specify `adjoint:
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
+| `solver` | `String` | `"GMRES"` | Adjoint Krylov solver (`"GMRES"` or `"BiCGSTAB"`). |
 | `restart` | `Int` | `100` | Adjoint GMRES restart subspace size. |
-| `max_iterations` | `Int` | `500` | Maximum GMRES iterations (or inner budget per Adjoint-PTC step). |
-| `tolerance` | `Float64` | `1e-10` | Relative adjoint residual target $\lVert(\partial\mathbf{R}/\partial\mathbf{U})^{\mathsf{T}}\psi - (\partial J/\partial\mathbf{U})^{\mathsf{T}}\rVert_2 / \lVert(\partial J/\partial\mathbf{U})^{\mathsf{T}}\rVert_2$. |
-| `export_vtk` | `Bool` | `true` | Export $\psi$ and $\mathrm{d}J/\mathrm{d}\mathbf{X}$ fields to `.vtu`/`.pvtu`. |
+| `max_iterations` | `Int` | `500` | Maximum Krylov iterations (or inner budget per Adjoint-PTC step). |
+| `tolerance` | `Float64` | `1e-10` | Relative adjoint residual target $\lVert(\partial\mathbf{R}/\partial\mathbf{U})^{\mathsf{T}}\boldsymbol{\psi} - (\partial J/\partial\mathbf{U})^{\mathsf{T}}\rVert_2 / \lVert(\partial J/\partial\mathbf{U})^{\mathsf{T}}\rVert_2$. |
+| `export_vtk` | `Bool` | `true` | Export $\boldsymbol{\psi}$ and $\mathrm{d}J/\mathrm{d}\mathbf{X}$ fields to `.vtu`/`.pvtu`. |
 | `vtk_prefix` | `String` | `""` | File prefix (`""` uses `"adjoint_" * output.vtk_prefix`). |
 | `derivative_file` | `String` | `"adjoint_derivatives"` | Output base filename (`<derivative_file>.{yml,csv}`); `""` disables export. |
-| `ptc_cfl` | `Float64` or `null` | `Inf` | Finite values (e.g. `100.0`) enable Adjoint-PTC defect-correction stabilization before pure steady GMRES. |
+| `ptc` | `Dict` or `null` | `null` | Optional `AbstractPTCConfig` block (same schema as `solver.nonlinear_solver.ptc`, e.g., `method: switched_evolution_relaxation`) enabling SER-driven Adjoint-PTC defect correction. |
+| `ptc_cfl` | `Float64` or `null` | `Inf` | Backwards-compatible shorthand: finite values (e.g. `100.0`) construct SER Adjoint-PTC when `ptc` is omitted. |
+| `ptc_max_steps` | `Int` | `50` | Maximum outer Adjoint-PTC defect-correction steps. |
+| `ptc_inner_rtol` | `Float64` | `1e-2` | Base inner Krylov relative tolerance per Adjoint-PTC step. |
 
 ---
 

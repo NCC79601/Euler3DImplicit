@@ -100,7 +100,8 @@ function solve(
         if has_adjoint_monitors(eff_cfg)
             if result.converged && monitor_mgr !== nothing
                 adj_results = solve_adjoints!(
-                    U, dmesh, disc, ws, monitor_mgr, eff_cfg, comm; logger = logger
+                    U, dmesh, disc, ws, monitor_mgr, eff_cfg, comm;
+                    logger = logger, freeze_limiter = result.limiter_frozen
                 )
             else
                 log_warn!(

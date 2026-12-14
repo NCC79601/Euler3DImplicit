@@ -96,19 +96,23 @@ using Euler3DImplicit: BlockILU0Preconditioner, CGNS_TETRA_4, CGNS_TRI_3, MPIVec
         JET.@test_opt Euler3DImplicit.Krylov.kdot(length(v_tiny), mv_a, mv_b)
         JET.@test_opt Euler3DImplicit.Krylov.kaxpy!(length(v_tiny), 2.0, mv_a, mv_b)
 
-        # Sprint 5 hot kernels: SER CFL, Kelley quadratic step, residual norms & positivity
+        # Sprint 5 & 9 hot kernels: SER CFL, polynomial backtracking, analytical positivity & norms
         ptc_cfg = SwitchedEvolutionRelaxationConfig(0.5, 0.1, 1.0e6, 1.0, 0.5, 10.0)
         JET.@test_opt update_cfl(ptc_cfg, 1.0, 0.5, 1.0)
         JET.@test_opt shrink_cfl(ptc_cfg, 1.0)
-        JET.@test_opt Euler3DImplicit._kelley_quadratic_step(
-            1.0, 2.0, 0.5, 1.2, 1.5, 0.1, 0.5)
+        JET.@test_opt Euler3DImplicit._polynomial_backtrack_step(
+            0.5, 1.2, 1.5, -3.0, 0.1, 0.5; α_prev = 1.0, ϕ_prev = 2.0)
         JET.@test_opt compute_residual_norms(arr, 1, Euler3DImplicit.MPI.COMM_NULL)
         U_pos = repeat(Vector(primitive_to_conservative(W, gas)), 1, 1)
+        ΔU_pos = zeros(Float64, 5, 1)
         JET.@test_opt check_state_positivity(U_pos, 1, gas, Euler3DImplicit.MPI.COMM_NULL)
         JET.@test_opt check_state_update(
             U_pos, U_pos, 1, gas, 0.5, Euler3DImplicit.MPI.COMM_NULL)
-        ls_cfg = BacktrackingLineSearchConfig(1.0, 1.0e-4, 0.5, 10)
-        JET.@test_opt Euler3DImplicit._smooth_rise_factor(ls_cfg, 5.0)
+        JET.@test_opt Euler3DImplicit._compute_positivity_step_limit(
+            U_pos, ΔU_pos, 1, gas, 0.5, 1.0, Euler3DImplicit.MPI.COMM_NULL)
+        JET.@test_opt Euler3DImplicit._compute_ptc_and_steady_norms(
+            arr, ΔU_pos, ones(Float64, 1), ones(Float64, 1), 0.5, 1,
+            Euler3DImplicit.MPI.COMM_NULL)
         eq0 = SVector(1.0, 0.0, 0.0, 0.5, 2.0)
         JET.@test_opt compute_eq_ref_scales(eq0, 2.3)
 

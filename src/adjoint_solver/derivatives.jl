@@ -144,7 +144,8 @@ function _compute_residual_active!(
         wlsq_coeffs::Matrix{T},
         α_bc::Vector{Float64},
         ws::ResidualWorkspace{T},
-        comm::MPI.Comm
+        comm::MPI.Comm,
+        freeze_limiter::Bool = false
 ) where {T}
     fill!(R_buf, zero(T))
     halo_exchange!(U, disc.halo_plan, comm)
@@ -159,11 +160,13 @@ function _compute_residual_active!(
             disc.wlsq.n_owned, disc.wlsq.offsets, disc.wlsq.neighbors, wlsq_coeffs
         )
         compute_gradients!(ws.∇W, ws.W, wlsq_curr)
-        compute_limiters!(
-            ws.Ψ, ws.W_min, ws.W_max, ws.W, ws.∇W, wlsq_curr, geom_nd, disc.limiter
-        )
+        if !freeze_limiter
+            compute_limiters!(
+                ws.Ψ, ws.W_min, ws.W_max, ws.W, ws.∇W, wlsq_curr, geom_nd, disc.limiter
+            )
+        end
         halo_exchange!(reshape(ws.∇W, 15, disc.n_local), disc.halo_plan, comm)
-        halo_exchange!(ws.Ψ, disc.halo_plan, comm)
+        !freeze_limiter && halo_exchange!(ws.Ψ, disc.halo_plan, comm)
         _accumulate_edges_2nd!(
             R_buf, ws.W, ws.∇W, ws.Ψ, disc.topo, geom_nd.coords, geom_nd.edge_normals,
             disc.n_owned, disc.n_active_edges, disc.flux, disc.gas
@@ -185,10 +188,12 @@ end
         disc::SpatialDiscretization{T},
         ctx::AdjointDerivativeContext,
         comm::MPI.Comm,
+        freeze_limiter::Bool = false,
     ) -> T
 
 Shared AD-active evaluation of geometry/WLSQ, spatial residual `act.R_buf`, and scalar
 objective `J` (returned on rank 0) for both Reverse total derivative and Forward-AD tests.
+When `freeze_limiter == true`, holds `act.ws.Ψ` fixed at the converged primal limiter state.
 """
 function _evaluate_active_residual_and_objective!(
         coords_dim::Matrix{T},
@@ -197,7 +202,8 @@ function _evaluate_active_residual_and_objective!(
         U::Matrix{T},
         disc::SpatialDiscretization{T},
         ctx::AdjointDerivativeContext,
-        comm::MPI.Comm
+        comm::MPI.Comm,
+        freeze_limiter::Bool = false
 )::T where {T}
     recompute_geometry_and_wlsq!(
         act.geom_nd,
@@ -213,7 +219,8 @@ function _evaluate_active_residual_and_objective!(
         act.w_buf
     )
     _compute_residual_active!(
-        act.R_buf, U, disc, act.geom_nd, act.bc_pdatas, act.wlsq_coeffs, α_bc, act.ws, comm
+        act.R_buf, U, disc, act.geom_nd, act.bc_pdatas, act.wlsq_coeffs, α_bc, act.ws, comm,
+        freeze_limiter
     )
     _eval_mon_tuple_active!(
         act.topo_vals, ctx.mons_tuple, 1, ctx.mon_map_idx, ctx.bc_match_idx, act.geom_nd,
@@ -234,10 +241,11 @@ function _evaluate_lagrangian(
         ψ::Matrix{T},
         disc::SpatialDiscretization{T},
         ctx::AdjointDerivativeContext,
-        comm::MPI.Comm
+        comm::MPI.Comm,
+        freeze_limiter::Bool = false
 )::T where {T}
     J_val = _evaluate_active_residual_and_objective!(
-        coords_dim, α_bc, act, U, disc, ctx, comm
+        coords_dim, α_bc, act, U, disc, ctx, comm, freeze_limiter
     )
     inner = zero(T)
     R_buf = act.R_buf
@@ -329,12 +337,18 @@ function _compute_total_derivatives!(
         disc::SpatialDiscretization{Float64},
         diff_ws::AdjointDiffWorkspace{Float64},
         bc_pack::BCParamPack,
-        comm::MPI.Comm
+        comm::MPI.Comm;
+        ws::Union{Nothing, ResidualWorkspace{Float64}} = nothing,
+        freeze_limiter::Bool = false
 )
     coords_dim = copy(dmesh.raw_mesh.coords)
     α_bc = copy(bc_pack.values_dim)
     fill!(dX, 0.0)
     fill!(dα_bc, 0.0)
+    if freeze_limiter && ws !== nothing
+        copyto!(diff_ws.act.ws.Ψ, ws.Ψ)
+        halo_exchange!(diff_ws.act.ws.Ψ, disc.halo_plan, comm)
+    end
     _zero_active_buffers!(diff_ws.dact)
 
     Enzyme.autodiff(
@@ -348,7 +362,8 @@ function _compute_total_derivatives!(
         Const(ψ),
         Const(disc),
         Const(diff_ws.ctx),
-        Const(comm)
+        Const(comm),
+        Const(freeze_limiter)
     )
 
     halo_accumulate!(dX, disc.halo_plan, comm)

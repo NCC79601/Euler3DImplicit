@@ -54,9 +54,9 @@ where $L$ has identity `5×5` diagonal blocks and $U$ stores inverted diagonal b
 
 For more details about ILU factorizations, see [saad2003; pp. 268-286](@cite).
 
-## Right-Preconditioned GMRES
+## Right-Preconditioned Krylov Solvers (`GMRES` & `BiCGSTAB`)
 
-`solve_linear_system!` wraps local owned vectors in `MPIVector` (overloading `Krylov.kdot`, `Krylov.knorm`, `Krylov.kaxpy!`, etc.) and solves the right-preconditioned system using restarted `Krylov.gmres!`:
+`solve_linear_system!` wraps local owned vectors in `MPIVector` (overloading `Krylov.kdot`, `Krylov.knorm`, `Krylov.kaxpy!`, etc.) and solves the right-preconditioned system using `Krylov.jl` (restarted `Krylov.gmres!` by default, or `Krylov.bicgstab!` when `solver: "BiCGSTAB"`):
 
 ```math
 \left(J P^{-1}\right) y = -\mathbf{R}(\mathbf{U}), \qquad \Delta\mathbf{U} = P^{-1} y,
@@ -66,18 +66,25 @@ thus preserving the true unpreconditioned residual norm $\|\mathbf{R} + J\Delta\
 
 ## Forcing Term in Inexact Newton Method
 
-When `convergence_criteria.method = "eisenstat_walker"`, the inexact-Newton forcing term $\eta_k$ is updated via Choice 2 of the Eisenstat-Walker method [kelley2003; p. 63](@cite):
+When `convergence_criteria.method = "eisenstat_walker"`, the inexact-Newton forcing term $\eta_k$ is updated via Choice 2 of the Eisenstat-Walker method ([eisenstat1996](@cite); [kelley2003; p. 63](@cite)):
 
 ```math
-\eta_{\mathrm{raw}} = \gamma_{\mathrm{ew}} \left(\frac{\|\mathbf{R}_k\|_2}{\|\mathbf{R}_{k-1}\|_2}\right)^{\alpha_{\mathrm{ew}}}, \qquad
-\eta_{\mathrm{safe}} = \gamma_{\mathrm{ew}} \eta_{k-1}^{\alpha_{\mathrm{ew}}},
+\eta_k^{\mathrm{res}} = \gamma_{\mathrm{ew}} \left(\frac{\|\mathbf{R}_k\|_2}{\|\mathbf{R}_{k-1}\|_2}\right)^{\alpha_{\mathrm{ew}}}, \qquad
+\eta_k^{\mathrm{safeguard}} = \gamma_{\mathrm{ew}} \eta_{k-1}^{\alpha_{\mathrm{ew}}},
 ```
 
 ```math
-\eta_k = \begin{cases}
-\max\left\{ \eta_\text{raw}, \eta_\text{safe} \right\}, & \text{if }\eta_\text{safe}>0.1 \\
-\eta_\text{raw}, & \text{if } \eta_\text{safe} \leqslant 0.1
-\end{cases}, \qquad \eta_k\gets \operatorname{clamp}\!\left\{ \eta_k; \eta_{\min},\eta_{\max} \right\}
+\eta_k^{\mathrm{safe}} = \begin{cases}
+\eta_{\mathrm{init}}, & k = 0, \\
+\min\!\left\{\eta_{\max},\; \max\!\left\{\eta_k^{\mathrm{res}},\, \eta_k^{\mathrm{safeguard}}\right\}\right\}, & k > 0 \text{ and } \eta_k^{\mathrm{safeguard}} > 0.1, \\
+\min\!\left\{\eta_{\max},\; \eta_k^{\mathrm{res}}\right\}, & k > 0 \text{ and } \eta_k^{\mathrm{safeguard}} \le 0.1.
+\end{cases}
 ```
 
-and if the previous line-search step was strongly damped ($\alpha_{k-1} < 0.5$), $\eta_k$ is additionally capped at $\operatorname{clamp}\{\eta_{k-1}, \eta_{\min}, \eta_{\mathrm{init}}\}$ so inaccurate linear solves do not exacerbate globalization stalls.
+To prevent oversolving the final linear steps once $\|\mathbf{R}_k\|_2$ approaches the nonlinear absolute stopping tolerance $\tau_t = \tau_r \|\mathbf{R}_0\|_2$ (or the active warm-start tolerance during `first_order_startup`), Kelley's final-iteration floor is applied alongside the safety floor $\eta_{\min}$ (default `1e-12`):
+
+```math
+\eta_k = \min\!\left\{\eta_{\max},\; \max\!\left\{\eta_k^{\mathrm{safe}},\; 0.5\,\frac{\tau_t}{\|\mathbf{R}_k\|_2},\; \eta_{\min}\right\}\right\}.
+```
+
+By default `eta_max = 0.5`, `eta_init = 0.1`, `gamma = 0.9`, `alpha = 2.0`, ensuring $\gamma_{\mathrm{ew}}\eta_{\max}^{\alpha_{\mathrm{ew}}} = 0.225 > 0.1$ so the Choice 2 safeguard is active while avoiding overly loose early linear solves on transonic shocks.

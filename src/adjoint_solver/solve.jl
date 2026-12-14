@@ -8,11 +8,14 @@
         cfg::SimulationConfig,
         comm::MPI.Comm = MPI.COMM_NULL;
         logger::Union{Nothing, SolverLogger} = nothing,
+        freeze_limiter::Bool = false,
     ) -> Vector{AdjointObjectiveResult}
 
 Solve discrete adjoint linear systems `(∂R/∂U)ᵀ ψ = (∂J/∂U)ᵀ` and compute coupled
 shape (`dJ/dX`) and non-geometric BC parameter (`dJ/dα_bc`) derivatives using the
 implicit-function formulation for all monitors in `cfg.monitors` marked with `adjoint: true`.
+When `freeze_limiter == true`, differentiates the exact converged frozen-limiter operator
+holding `ws.Ψ` fixed.
 """
 function solve_adjoints!(
         U::Matrix{Float64},
@@ -22,13 +25,17 @@ function solve_adjoints!(
         monitor_mgr::MonitorManager,
         cfg::SimulationConfig,
         comm::MPI.Comm = MPI.COMM_NULL;
-        logger::Union{Nothing, SolverLogger} = nothing
+        logger::Union{Nothing, SolverLogger} = nothing,
+        freeze_limiter::Bool = false
 )::Vector{AdjointObjectiveResult}
     adj_cfg = cfg.solver.adjoint
     n_owned = disc.n_owned
     is_root = comm == MPI.COMM_NULL || MPI.Comm_rank(comm) == 0
     n_ranks = comm == MPI.COMM_NULL ? 1 : MPI.Comm_size(comm)
     halo_exchange!(U, disc.halo_plan, comm)
+    if freeze_limiter && disc.accuracy_order == 2
+        halo_exchange!(ws.Ψ, disc.halo_plan, comm)
+    end
 
     obj_positions = [k
                      for (k, orig) in enumerate(monitor_mgr.topo_order)
@@ -62,26 +69,38 @@ function solve_adjoints!(
             )
         end
 
+        use_ptc = adj_cfg.ptc !== nothing
         M1 = build_block_csr_pattern(disc.topo, n_owned)
         Δτ = ones(Float64, n_owned)
+        M1_T_base = transpose_block_csr(M1)
         M1_T = transpose_block_csr(M1)
         ilu_T = BlockILU0Preconditioner(M1_T)
 
+        # Assemble steady 1st-order Jacobian once and reuse M1_T_base across all objectives & PTC steps.
+        assemble_jacobian_1st!(M1, U, Δτ, disc, comm; include_time_term = false)
+        transpose_block_csr!(M1_T_base, M1)
+        if !use_ptc
+            copyto!(M1_T.blocks, M1_T_base.blocks)
+            factorize!(ilu_T, M1_T)
+        end
+
         op_steady = AdjointLinearOperator(
             U, Δτ, disc, ws;
-            prec = isfinite(adj_cfg.ptc_cfl) ? nothing : ilu_T,
+            prec = use_ptc ? nothing : ilu_T,
             comm = comm,
             order = disc.accuracy_order,
             include_time_term = false,
             exchange_halo = true,
-            freeze_limiter = false
+            freeze_limiter = freeze_limiter
         )
-        if !isfinite(adj_cfg.ptc_cfl)
-            assemble_jacobian_1st!(M1, U, Δτ, disc, comm; include_time_term = false)
-            transpose_block_csr!(M1_T, M1)
-            factorize!(ilu_T, M1_T)
+        solver_upper = uppercase(adj_cfg.solver)
+        krylov_ws = if solver_upper == "BICGSTAB"
+            KrylovBicgstabWorkspace(op_steady)
+        elseif solver_upper == "GMRES"
+            KrylovGmresWorkspace(op_steady, adj_cfg)
+        else
+            error("Adjoint linear solver \"$(adj_cfg.solver)\" is not supported (use \"GMRES\" or \"BiCGSTAB\").")
         end
-        gmres_ws = KrylovGmresWorkspace(op_steady, adj_cfg)
 
         bc_pack = extract_bc_params(cfg)
         dU_obj = zeros(Float64, 5, dmesh.n_local)
@@ -124,7 +143,7 @@ function solve_adjoints!(
             adj_iters = Float64[]
             adj_rels = Float64[]
             ψ = zeros(Float64, 5, dmesh.n_local)
-            lin_res = if isfinite(adj_cfg.ptc_cfl)
+            lin_res = if use_ptc
                 step_cb = (adj_io === nothing && logger === nothing) ? nothing :
                           (it, abs_r, rel_r, ptc_step, cfl_val) -> begin
                     elapsed = time() - t0
@@ -148,8 +167,8 @@ function solve_adjoints!(
                 end
                 res_ptc = _solve_adjoint_ptc!(
                     view(ψ, :, 1:n_owned), op_steady, rhs_mat, U, disc, ws,
-                    M1, M1_T, ilu_T, Δτ, adj_cfg, gmres_ws, comm;
-                    on_step = step_cb
+                    M1_T_base, M1_T, ilu_T, Δτ, adj_cfg, krylov_ws, comm;
+                    freeze_limiter = freeze_limiter, on_step = step_cb
                 )
                 logger !== nothing && log_adjoint_footer!(logger)
                 res_ptc
@@ -174,30 +193,32 @@ function solve_adjoints!(
                         end
                     end
                 end
-                res_gmres = _solve_adjoint_gmres!(
-                    view(ψ, :, 1:n_owned), op_steady, rhs_mat, adj_cfg, gmres_ws;
+                res_krylov = _solve_adjoint_krylov!(
+                    view(ψ, :, 1:n_owned), op_steady, rhs_mat,
+                    adj_cfg.tolerance, adj_cfg.max_iterations, krylov_ws;
                     on_iter = iter_cb
                 )
                 if logger !== nothing
-                    if last_logged_iter[] != res_gmres.n_iters
+                    if last_logged_iter[] != res_krylov.n_iters
                         if isempty(adj_iters) ||
-                           adj_iters[end] != Float64(res_gmres.n_iters)
-                            push!(adj_iters, Float64(res_gmres.n_iters))
-                            push!(adj_rels, Float64(res_gmres.rel_residual))
+                           adj_iters[end] != Float64(res_krylov.n_iters)
+                            push!(adj_iters, Float64(res_krylov.n_iters))
+                            push!(adj_rels, Float64(res_krylov.rel_residual))
                         end
                         log_adjoint_iter!(
-                            logger, res_gmres.n_iters, res_gmres.abs_residual,
-                            res_gmres.rel_residual, time() - t0
+                            logger, res_krylov.n_iters, res_krylov.abs_residual,
+                            res_krylov.rel_residual, time() - t0
                         )
                     end
                     log_adjoint_footer!(logger)
                 end
-                res_gmres
+                res_krylov
             end
             halo_exchange!(ψ, disc.halo_plan, comm)
 
             _compute_total_derivatives!(
-                dX, dα_bc, ψ, U, dmesh, disc, diff_ws, bc_pack, comm
+                dX, dα_bc, ψ, U, dmesh, disc, diff_ws, bc_pack, comm;
+                ws = ws, freeze_limiter = freeze_limiter
             )
 
             bc_derivs = Tuple{String, Float64, String}[(bc_pack.meta[k].key, dα_bc[k],

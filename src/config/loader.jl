@@ -29,6 +29,21 @@ function load_config(path::AbstractString)::SimulationConfig
     return cfg
 end
 
+function _validate_ptc(ptc::AbstractPTCConfig, ctx::String)
+    if ptc isa SwitchedEvolutionRelaxationConfig
+        ptc.cfl_init > 0.0 || throw(ConfigError("`$ctx.CFL_init` must be > 0."))
+        ptc.cfl_min > 0.0 || throw(ConfigError("`$ctx.CFL_min` must be > 0."))
+        ptc.cfl_max >= ptc.cfl_min ||
+            throw(ConfigError("`$ctx.CFL_max` must be >= `$ctx.CFL_min`."))
+        ptc.β > 0.0 || throw(ConfigError("`$ctx.beta` must be > 0."))
+        0.0 < ptc.shrink_on_failure < 1.0 ||
+            throw(ConfigError("`$ctx.shrink_on_failure` must be in (0, 1)."))
+        ptc.max_growth_factor >= 1.0 ||
+            throw(ConfigError("`$ctx.max_growth_factor` must be >= 1."))
+    end
+    return nothing
+end
+
 """
     validate_config(cfg::SimulationConfig)
 
@@ -147,8 +162,6 @@ function validate_config(cfg::SimulationConfig)
                 ),
                 )
             end
-            0.0 <= bc.profile_blend <= 1.0 ||
-                throw(ConfigError("Outlet `$(bc.name)` profile_blend must be in [0, 1]."))
         elseif bc isa FarfieldBC
             bc.pressure > 0.0 ||
                 throw(ConfigError("Farfield `$(bc.name)` pressure must be > 0."))
@@ -184,18 +197,7 @@ function validate_config(cfg::SimulationConfig)
             throw(ConfigError("`eisenstat_walker` must satisfy 0 < eta_min <= eta_init <= eta_max <= 1."))
     end
 
-    ptc = sol.nonlinear_solver.ptc
-    if ptc isa SwitchedEvolutionRelaxationConfig
-        ptc.cfl_init > 0.0 || throw(ConfigError("`ptc.CFL_init` must be > 0."))
-        ptc.cfl_min > 0.0 || throw(ConfigError("`ptc.CFL_min` must be > 0."))
-        ptc.cfl_max >= ptc.cfl_min ||
-            throw(ConfigError("`ptc.CFL_max` must be >= `ptc.CFL_min`."))
-        ptc.β > 0.0 || throw(ConfigError("`ptc.beta` must be > 0."))
-        0.0 < ptc.shrink_on_failure < 1.0 ||
-            throw(ConfigError("`ptc.shrink_on_failure` must be in (0, 1)."))
-        ptc.max_growth_factor >= 1.0 ||
-            throw(ConfigError("`ptc.max_growth_factor` must be >= 1."))
-    end
+    _validate_ptc(sol.nonlinear_solver.ptc, "solver.nonlinear_solver.ptc")
 
     ls = sol.nonlinear_solver.line_search
     if ls isa BacktrackingLineSearchConfig
@@ -205,10 +207,6 @@ function validate_config(cfg::SimulationConfig)
             throw(ConfigError("`line_search.shrink` must be in (0, 1)."))
         ls.max_steps >= 1 || throw(ConfigError("`line_search.max_steps` must be >= 1."))
         0.0 <= ls.c1 < 1.0 || throw(ConfigError("`line_search.c1` must be in [0, 1)."))
-        ls.μ_rise >= 1.0 || throw(ConfigError("`line_search.mu_rise` must be >= 1."))
-        ls.cfl_ref >= 0.0 || throw(ConfigError("`line_search.cfl_ref` must be >= 0."))
-        ls.nonmonotone_window >= 1 ||
-            throw(ConfigError("`line_search.nonmonotone_window` must be >= 1."))
         0.0 < ls.max_rel_change <= 1.0 ||
             throw(ConfigError("`line_search.max_rel_change` must be in (0, 1]."))
         0.0 < ls.σ_min <= ls.σ_max < 1.0 ||
@@ -247,11 +245,23 @@ function validate_config(cfg::SimulationConfig)
         throw(ConfigError("`first_order_startup.cfl_after_switch` must be > 0."))
 
     adj = sol.adjoint
+    uppercase(adj.solver) in ("GMRES", "BICGSTAB") ||
+        throw(
+            ConfigError(
+            "`solver.adjoint.solver` must be \"GMRES\" or \"BiCGSTAB\", got \"$(adj.solver)\".",
+        ),
+        )
     adj.restart >= 1 || throw(ConfigError("`solver.adjoint.restart` must be >= 1."))
     adj.max_iterations >= 1 ||
         throw(ConfigError("`solver.adjoint.max_iterations` must be >= 1."))
     adj.tolerance > 0.0 || throw(ConfigError("`solver.adjoint.tolerance` must be > 0."))
-    adj.ptc_cfl > 0.0 || throw(ConfigError("`solver.adjoint.ptc_cfl` must be > 0."))
+    adj.ptc_max_steps >= 1 ||
+        throw(ConfigError("`solver.adjoint.ptc_max_steps` must be >= 1."))
+    0.0 < adj.ptc_inner_rtol < 1.0 ||
+        throw(ConfigError("`solver.adjoint.ptc_inner_rtol` must be in (0, 1)."))
+    if adj.ptc !== nothing
+        _validate_ptc(adj.ptc, "solver.adjoint.ptc")
+    end
 
     sol.nonlinear_solver.max_iterations >= 1 ||
         throw(ConfigError("Nonlinear solver max_iterations must be >= 1."))
@@ -263,6 +273,19 @@ function validate_config(cfg::SimulationConfig)
         throw(ConfigError("`output.header_interval` must be >= 0."))
 
     _validate_monitors(cfg.monitors)
+
+    if has_adjoint_monitors(cfg)
+        for bc in phys.boundary_conditions
+            if bc isa OutletBC && bc.pressure_mode == "average"
+                @warn (
+                    "Outlet `$(bc.name)` uses `pressure_mode: average` with discrete adjoint " *
+                    "monitors enabled; pure average static-pressure outlets are weakly " *
+                    "ill-posed for transverse modes and may degrade adjoint linear solver " *
+                    "conditioning (consider `pressure_mode: uniform` for steady adjoints)."
+                )
+            end
+        end
+    end
 
     return nothing
 end

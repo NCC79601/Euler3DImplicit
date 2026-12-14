@@ -121,9 +121,6 @@ Euler3DImplicit.field_unit(::TestCustomKineticField) = "J/kg"
         @test cfg.solver.nonlinear_solver.ptc.cfl_max ≈ 1.0e6
         @test cfg.solver.nonlinear_solver.line_search isa BacktrackingLineSearchConfig
         @test cfg.solver.nonlinear_solver.line_search.use_quadratic_model == true
-        @test cfg.solver.nonlinear_solver.line_search.μ_rise ≈ 1.5
-        @test cfg.solver.nonlinear_solver.line_search.cfl_ref ≈ 10.0
-        @test cfg.solver.nonlinear_solver.line_search.nonmonotone_window == 5
         @test cfg.solver.nonlinear_solver.line_search.max_rel_change ≈ 0.5
         @test cfg.solver.nonlinear_solver.preconditioner_lagging isa AdaptiveLagging
         @test cfg.solver.nonlinear_solver.first_order_startup.enabled == true
@@ -158,7 +155,7 @@ Euler3DImplicit.field_unit(::TestCustomKineticField) = "J/kg"
             field = "test.cc"
         )
         @test ew isa EisenstatWalkerCriterion
-        @test ew.η_init ≈ 0.1 && ew.η_max ≈ 0.1 && ew.η_min ≈ 1.0e-6
+        @test ew.η_init ≈ 0.1 && ew.η_max ≈ 0.5 && ew.η_min ≈ 1.0e-12
 
         lf = LimiterFreezingConfig(Dict(
             "enabled" => true, "residual_threshold" => 1e-4, "min_iterations" => 15))
@@ -182,14 +179,12 @@ Euler3DImplicit.field_unit(::TestCustomKineticField) = "J/kg"
                 "patch_name" => ["Outlet"],
                 "properties" => Dict(
                     "static_pressure" => 70e3,
-                    "pressure_mode" => "average",
-                    "profile_blend" => 0.15
+                    "pressure_mode" => "average"
                 )
             );
             field = "test.outlet"
         )
-        @test out_avg isa OutletBC && out_avg.pressure_mode == "average" &&
-              out_avg.profile_blend ≈ 0.15
+        @test out_avg isa OutletBC && out_avg.pressure_mode == "average"
     end
 
     @testset "Validation & Error Reporting" begin
@@ -201,17 +196,22 @@ Euler3DImplicit.field_unit(::TestCustomKineticField) = "J/kg"
 
     @testset "Monitors & Adjoint Solver Configuration" begin
         adj_def = AdjointSolverConfig()
+        @test adj_def.solver == "GMRES"
         @test adj_def.restart == 100
         @test adj_def.max_iterations == 500
         @test adj_def.tolerance ≈ 1.0e-10
         @test adj_def.export_vtk
         @test adj_def.derivative_file == "adjoint_derivatives"
+        @test adj_def.ptc === nothing
+        @test adj_def.ptc_max_steps == 50
+        @test adj_def.ptc_inner_rtol ≈ 1.0e-2
         @test !hasproperty(adj_def, :enabled)
 
         out_def = OutputConfig()
         @test endswith(out_def.history_file, "solver_history.csv")
         @test endswith(out_def.monitor_file, "monitor_history.csv")
 
+        # Legacy `ptc_cfl` shorthand remains backwards-compatible
         adj_cfg = AdjointSolverConfig(Dict(
             "restart" => 60,
             "max_iterations" => 250,
@@ -221,10 +221,35 @@ Euler3DImplicit.field_unit(::TestCustomKineticField) = "J/kg"
             "derivative_file" => "deriv",
             "ptc_cfl" => 1e4
         ))
+        @test adj_cfg.solver == "GMRES"
         @test adj_cfg.restart == 60 && adj_cfg.max_iterations == 250
         @test adj_cfg.tolerance ≈ 1.0e-8 && !adj_cfg.export_vtk
         @test adj_cfg.vtk_prefix == "adj_custom" && adj_cfg.derivative_file == "deriv"
-        @test adj_cfg.ptc_cfl ≈ 1.0e4
+        @test adj_cfg.ptc isa SwitchedEvolutionRelaxationConfig
+        @test adj_cfg.ptc.cfl_init ≈ 1.0e4
+
+        # Structured `solver.adjoint.ptc` mapping + BiCGSTAB solver
+        adj_ser = AdjointSolverConfig(Dict(
+            "solver" => "BiCGSTAB",
+            "max_iterations" => 300,
+            "tolerance" => 1e-9,
+            "ptc_max_steps" => 35,
+            "ptc_inner_rtol" => 5e-3,
+            "ptc" => Dict(
+                "method" => "switched_evolution_relaxation",
+                "CFL_init" => 20.0,
+                "CFL_min" => 1.0,
+                "CFL_max" => 1e10,
+                "beta" => 1.2,
+                "shrink_on_failure" => 0.5,
+                "max_growth_factor" => 8.0
+            )
+        ))
+        @test adj_ser.solver == "BiCGSTAB"
+        @test adj_ser.ptc_max_steps == 35 && adj_ser.ptc_inner_rtol ≈ 5.0e-3
+        @test adj_ser.ptc isa SwitchedEvolutionRelaxationConfig
+        @test adj_ser.ptc.cfl_init ≈ 20.0 && adj_ser.ptc.cfl_max ≈ 1.0e10 &&
+              adj_ser.ptc.β ≈ 1.2
 
         mons = parse_monitors([
             Dict(
@@ -293,6 +318,61 @@ Euler3DImplicit.field_unit(::TestCustomKineticField) = "J/kg"
         )
         validate_config(cfg_with_mon)
         @test has_adjoint_monitors(cfg_with_mon)
+
+        # Validate structured BiCGSTAB + SER adjoint config and invalid adjoint solver / PTC settings
+        sol_ser = SolverConfig(
+            base_cfg.solver.parallel,
+            base_cfg.solver.linear_solver,
+            base_cfg.solver.nonlinear_solver,
+            adj_ser
+        )
+        validate_config(SimulationConfig(
+            base_cfg.metadata, base_cfg.mesh, base_cfg.physics, sol_ser,
+            base_cfg.output, mons
+        ))
+        adj_bad_solver = AdjointSolverConfig(Dict("solver" => "LGMRES"))
+        @test_throws ConfigError validate_config(SimulationConfig(
+            base_cfg.metadata, base_cfg.mesh, base_cfg.physics,
+            SolverConfig(
+                base_cfg.solver.parallel, base_cfg.solver.linear_solver,
+                base_cfg.solver.nonlinear_solver, adj_bad_solver
+            ),
+            base_cfg.output, mons
+        ))
+        adj_bad_rtol = AdjointSolverConfig(Dict("ptc_inner_rtol" => 1.5))
+        @test_throws ConfigError validate_config(SimulationConfig(
+            base_cfg.metadata, base_cfg.mesh, base_cfg.physics,
+            SolverConfig(
+                base_cfg.solver.parallel, base_cfg.solver.linear_solver,
+                base_cfg.solver.nonlinear_solver, adj_bad_rtol
+            ),
+            base_cfg.output, mons
+        ))
+
+        # S9-01: Emit @warn when average outlet BC is combined with adjoint monitors
+        bcs_avg = AbstractBoundaryCondition[bc isa OutletBC ?
+                                            OutletBC(
+                                                bc.name, bc.patch_names,
+                                                bc.static_pressure,
+                                                bc.backflow_temperature, "average"
+                                            ) : bc
+                                            for bc in base_cfg.physics.boundary_conditions]
+        phys_avg = PhysicsConfig(
+            base_cfg.physics.equation,
+            base_cfg.physics.fluid,
+            base_cfg.physics.reference_state,
+            base_cfg.physics.accuracy_order,
+            base_cfg.physics.gradient,
+            base_cfg.physics.flux,
+            base_cfg.physics.limiter,
+            bcs_avg,
+            base_cfg.physics.initial_conditions
+        )
+        cfg_avg_adj = SimulationConfig(
+            base_cfg.metadata, base_cfg.mesh, phys_avg, base_cfg.solver,
+            base_cfg.output, mons
+        )
+        @test_logs (:warn, r"pressure_mode: average"i) validate_config(cfg_avg_adj)
 
         # Non-smooth min/max cannot enable adjoint=true (direct or transitive)
         ns_mon = parse_monitors([

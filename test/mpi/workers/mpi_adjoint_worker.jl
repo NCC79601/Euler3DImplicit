@@ -21,8 +21,7 @@ function _make_mpi_adjoint_cfg(out_dir::AbstractString)
                                         bc.patch_names,
                                         70.0e3,
                                         bc.backflow_temperature,
-                                        "average",
-                                        bc.profile_blend
+                                        "average"
                                     ) : bc
                                     for bc in base_cfg.physics.boundary_conditions]
     phys = PhysicsConfig(
