@@ -47,7 +47,7 @@ julia --project=. scripts/run.jl <config.yml> [--np N] [--output-dir DIR]
 Config: `examples/bump_channel_flow/bump_channel_flow_config.yml`
 
 - **Physics**: 3D transonic inviscid channel flow over a wall bump (`p0 = 101,325 Pa`, `T0 = 300 K` inlet; `p = 80,000 Pa` outlet; translational periodic spanwise walls).
-- **Solver**: 2nd-order WLSQ + Nishikawa R3 + HLLC, SER PTC, Zhang-Hager backtracking line search, adaptive preconditioner lagging, converged to `1e-10` relative residual drop.
+- **Solver**: 2nd-order WLSQ + Nishikawa R3 + HLLC, SER PTC, backtracking line search, adaptive preconditioner lagging, converged to `1e-10` relative residual drop.
 
 Run on 4 MPI ranks:
 
@@ -62,10 +62,10 @@ Config: `examples/bump_channel_flow_refine/bump_channel_flow_refine_config.yml`
 - Adds `inlet_mdot`, `outlet_mdot`, `bump_drag`, `inlet_p0`, `outlet_p0`, `total_pressure_ratio`, and `max_mach_ks` monitors, with `adjoint: true` objectives (`bump_drag`, `total_pressure_ratio`).
 - Exports primal `.pvtu`, `monitors.yml`, `adjoint_meta.yml`, `adjoint_derivatives.{yml,csv}`, and adjoint `.pvtu` (`ψ` and `dJ/dX` vector fields).
 
-Run to a separate directory so the checked-in baseline outputs stay intact:
+Run on 4 MPI ranks:
 
 ```bash
-julia --project=. scripts/run.jl examples/bump_channel_flow_refine/bump_channel_flow_refine_config.yml --np 4 --output-dir /tmp/e3di_bump_refine
+julia --project=. scripts/run.jl examples/bump_channel_flow_refine/bump_channel_flow_refine_config.yml --np 4
 ```
 
 ## Reading Terminal Convergence Output
@@ -79,8 +79,9 @@ Euler3DImplicit Newton-PTC | case=bump_channel_flow | ranks=4 | global_DOFs=1248
 -------------------------------------------------------------------------------------------------------------
     0 |  5.000e-01 |  1.245e+00 |  1.000e+00 |  0.0000 |     0 |     0 |  - |   512.3 |     0.12 |    0.00
     1 |  5.000e-01 |  8.912e-01 |  7.158e-01 |  1.0000 |     6 |     7 |  Y |   518.1 |     0.45 |    0.33
+    ...
 ```
 
 - `PC = Y` indicates the 1st-order block Jacobian was reassembled and `BlockILU0Preconditioner` was refactorized on that nonlinear iteration; `-` indicates preconditioner lagging reused the previous factorization.
-- `alpha < 1.0` indicates line-search backtracking (using Kelley quadratic step prediction or geometric halving).
-- When `output.terminal_plot: true`, an ASCII Braille $\log_{10}(\|\mathbf{R}\|_2/\|\mathbf{R}_0\|_2)$ curve is printed after primal convergence, and a dedicated Braille curve is printed after each discrete adjoint objective solve.
+- `alpha < 1.0` indicates line-search backtracking (using quadratic step prediction or geometric halving).
+- When `output.terminal_plot: true`, an ASCII Braille $\log_{10}(\|\mathbf{R}\|_2/\|\mathbf{R}_0\|_2)$ curve is printed after primal and each discrete adjoint objective solve.
