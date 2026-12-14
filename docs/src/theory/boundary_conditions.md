@@ -6,7 +6,7 @@ Let $\mathbf{W}_i = (\rho_i, u_i, v_i, w_i, p_i)^{\mathsf{T}}$ denote the interi
 
 ## Slip Wall (`slip_wall`)
 
-Zero normal convective mass/energy flux is enforced identically, leaving pure static pressure acting on the wall faces. According to [blazek2015; p. 260, eq. (8.13)](@cite), by using Galerkin FEM to handle the boundary face integration, each boundary triangle $(v_1, v_2, v_3)$ with face area vector $\mathbf{A}_f$ distributes weighted pressure loads to its owned vertices:
+Zero normal convective mass/energy flux is enforced identically, leaving pure static pressure acting on the wall faces. Following the linearly-exact median-dual boundary pressure quadrature for unstructured tetrahedral grids ([blazek2015; p. 260, eq. (8.13)](@cite); proven uniquely 2nd-order accurate on edge-based tetrahedral schemes in [nishikawa2015](@cite)), each boundary triangle $(v_1, v_2, v_3)$ with face area vector $\mathbf{A}_f$ distributes weighted pressure loads to its owned vertices:
 
 ```math
 p_{w,1} = \frac{6 p_1 + p_2 + p_3}{8}, \qquad
@@ -78,26 +78,16 @@ Handles supersonic outflow, subsonic outflow, and accidental local backflow smoo
    \mathbf{v}_b = \mathbf{v}_i - \frac{\Delta p}{\rho_i a_i}\mathbf{n}, \qquad
    p_b = p_t.
    ```
-3. **Backflow** ($M_n < 0$): interior tangential/normal velocity is retained while static temperature is pinned to `backflow_temperature` $T_{\mathrm{back}}$ with clamped static pressure:
-   ```math
-   p_{\mathrm{bf}} = \min\{p_t, p_{\mathrm{spec}}\}, \qquad
-   \rho_b = \frac{p_{\mathrm{bf}}}{R T_{\mathrm{back}}}, \qquad
-   \mathbf{v}_b = \mathbf{v}_i, \qquad
-   p_b = p_{\mathrm{bf}}.
-   ```
-   Clamping $p_{\mathrm{bf}}$ prevents local high-pressure backflow pockets from destabilizing the `"average"` outlet mode.
+3. **Backflow** ($M_n < 0$): local reversed flow is treated as a normal subsonic total-condition inflow reusing the AD-safe inlet characteristic state (`_inlet_boundary_state`) with total pressure $p_{0,\mathrm{back}} = p_t$, total temperature $T_{0,\mathrm{back}} = T_{\mathrm{back}}$ (`backflow_temperature`), and inward unit direction $\mathbf{d} = -\mathbf{n}$. This enforces all four incoming subsonic characteristics consistently and matches continuously at stagnation ($\mathbf{v}_i = \mathbf{0},\, p_i = p_t,\, T_i = T_{\mathrm{back}}$).
 
-There are different methods to specify the outlet pressure:
+There are two modes to specify the target outlet pressure $p_t$:
 
-- **`"uniform"`**: sets $p_t = p_{\mathrm{spec}}$ identically at every outlet node, which may cause spurious wave reflections and is not recommended to use if the flow is highly distorted at the outlet boundary.
-- **`"average"`**: computes the area-weighted mean outlet static pressure $\bar{p} = \sum_k p_k A_k / \sum_k A_k$ and applies profile blending:
+- **`"uniform"`** *(default, recommended)*: sets $p_t = p_{\mathrm{spec}}$ identically at every outlet node. Pointwise specification provides one incoming acoustic boundary condition per transverse wavenumber and is well-posed for both primal and discrete adjoint solves.
+- **`"average"`** *(opt-in)*: computes the area-weighted mean outlet static pressure $\bar{p} = \sum_k p_k A_k / \sum_k A_k$ and shifts the local profile uniformly to match $p_{\mathrm{spec}}$:
   ```math
-  p_t(i) = \max\!\left\{p_{\mathrm{spec}} + (1 - \beta_{\mathrm{blend}})\,(p_i - \bar{p}),\; 10^{-6} p_{\mathrm{spec}}\right\},
+  p_t(i) = \max\!\left\{p_{\mathrm{spec}} + (p_i - \bar{p}),\; 10^{-6} p_{\mathrm{spec}}\right\}.
   ```
-  where $\beta_{\mathrm{blend}}$ is `profile_blend` (default `0.1`). When $\beta_{\mathrm{blend}} = 0$, the zero-mean pressure shape is preserved unconstrained (zero null-mode damping along the outlet); small positive $\beta_{\mathrm{blend}} \in [0.1, 0.3]$ smoothly anchors high-wavenumber outlet pressure noise while preserving physical cross-channel pressure gradients (such as radial equilibrium in turbomachinery or curved-wall channels).
-
-!!! warning "Warning"
-     The introduction of blending factor $\beta_\text{blend}$ is incorrect, and the code shall also be reviewed and corrected.
+  Because only the $k = 0$ mean mode is constrained while all zero-mean transverse modes ($k \ne 0$) receive no incoming acoustic boundary condition, `"average"` is weakly ill-posed on transverse modes (closed only by $O(h)$ interior numerical dissipation) and can severely degrade adjoint conditioning and smoothness near the outlet. Accordingly, [`validate_config`](@ref) emits a `@warn` whenever `"average"` is combined with `adjoint: true` objectives. For swirling or closely coupled turbomachinery flows, well-posed alternatives such as Simple Radial Equilibrium (SRE) or Giles 2D/quasi-3D Fourier NRBC should be used instead.
 
 ## Characteristic Farfield (`farfield`)
 

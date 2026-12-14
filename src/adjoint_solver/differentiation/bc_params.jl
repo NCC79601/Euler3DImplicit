@@ -103,8 +103,7 @@ end
         bc.patch_names,
         α_bc[offset] / ref.p_ref,
         bc.backflow_temperature,
-        bc.pressure_mode,
-        bc.profile_blend
+        bc.pressure_mode
     )
     return (pdata, new_bc), offset + 1
 end

@@ -83,5 +83,5 @@ Euler3DImplicit Newton-PTC | case=bump_channel_flow | ranks=4 | global_DOFs=1248
 ```
 
 - `PC = Y` indicates the 1st-order block Jacobian was reassembled and `BlockILU0Preconditioner` was refactorized on that nonlinear iteration; `-` indicates preconditioner lagging reused the previous factorization.
-- `alpha < 1.0` indicates line-search backtracking (using quadratic step prediction or geometric halving).
+- `alpha < 1.0` indicates analytical positivity limiting and/or polynomial backtracking line search.
 - When `output.terminal_plot: true`, an ASCII Braille $\log_{10}(\|\mathbf{R}\|_2/\|\mathbf{R}_0\|_2)$ curve is printed after primal and each discrete adjoint objective solve.

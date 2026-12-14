@@ -96,9 +96,6 @@ solver:
       shrink: 0.5
       max_steps: 10
       c1: 1e-4
-      mu_rise: 1.5
-      cfl_ref: 10.0
-      nonmonotone_window: 5
       max_rel_change: 0.5
       use_quadratic_model: true
       quadratic_safeguard: [0.1, 0.5]

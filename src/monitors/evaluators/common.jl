@@ -7,7 +7,7 @@
 end
 
 @inline function _finalize_weighted_mean(glob_sum::T, glob_w::T, scale::T)::T where {T}
-    return glob_w > zero(T) ? scale * (glob_sum / glob_w) : zero(T)
+    return glob_w != zero(T) ? scale * (glob_sum / glob_w) : zero(T)
 end
 
 @inline function _finalize_ks(

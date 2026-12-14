@@ -1,3 +1,13 @@
+@inline function _nonlinear_abs_tol(
+        crit::ConstRelativeResidualDrop, norm_R0::Float64
+)::Float64
+    return crit.value * norm_R0
+end
+
+@inline function _nonlinear_abs_tol(::AbstractConvergenceCriterion, ::Float64)::Float64
+    return 0.0
+end
+
 """
     solve_steady!(
         U::Matrix{T},
@@ -13,7 +23,8 @@
 
 Run the steady-state JFNK Newton-PTC solver on initialized conservative state `U` using
 pseudo-transient continuation, lagged/adaptive 1st-order `BlockILU0` preconditioning,
-matrix-free `Enzyme` JVP Krylov GMRES, and Zhang-Hager non-monotone + Kelley globalization.
+matrix-free `Enzyme` JVP Krylov GMRES, and monotone PTC-residual Armijo backtracking with
+analytical positivity limiting and polynomial step prediction.
 """
 function solve_steady!(
         U::Matrix{T},
@@ -88,8 +99,12 @@ function solve_steady!(
         exchange_halo = true,
         freeze_limiter = false
     )
-    lin_ws = lin_cfg.backend isa JuliaNativeBackend ? KrylovGmresWorkspace(op, lin_cfg) :
-             nothing
+    lin_ws = if lin_cfg.backend isa JuliaNativeBackend
+        uppercase(lin_cfg.solver) == "BICGSTAB" ? KrylovBicgstabWorkspace(op) :
+        KrylovGmresWorkspace(op, lin_cfg)
+    else
+        nothing
+    end
 
     cfl = in_startup ? min(initial_cfl(ptc), startup_cfg.cfl_max) : initial_cfl(ptc)
     last_build_iter = 0
@@ -98,14 +113,8 @@ function solve_steady!(
     prev_lin_res = LinearSolveResult(true, 0, 0.0, 0.0, 0)
     norm_R_prev = norm_R
     η_prev = 0.0
-    α_prev = ls_cfg.α_init
     force_rebuild = true
     limiter_frozen = false
-
-    nm_win = ls_cfg isa BacktrackingLineSearchConfig ? ls_cfg.nonmonotone_window : 1
-    η_zh = nm_win <= 1 ? 0.0 : Float64(nm_win - 1) / Float64(nm_win)
-    zh_Q = 1.0
-    zh_C = norm_R
 
     total_gmres = 0
     total_jvp = 0
@@ -176,7 +185,9 @@ function solve_steady!(
         lin_res = prev_lin_res
         pc_rebuilt_any = false
         cfl_used = cfl
-        norm_R_ref = zh_C
+        nl_abs_tol = in_startup ?
+                     startup_cfg.residual_threshold * norm_R0 :
+                     _nonlinear_abs_tol(nonlin.convergence_criteria, norm_R0)
 
         for _ in 0:max_cfl_retries
             cfl_used = cfl
@@ -207,7 +218,7 @@ function solve_steady!(
                 norm_R,
                 norm_R_prev,
                 η_prev;
-                α_prev = α_prev
+                nl_abs_tol = nl_abs_tol
             )
             lin_res = solve_linear_system!(ΔU, op, R, cfg; rtol = η_k, lin_ws = lin_ws)
             total_gmres += lin_res.n_iters
@@ -221,11 +232,10 @@ function solve_steady!(
                 R_try,
                 U,
                 ΔU,
+                Δτ,
                 disc,
                 ws,
                 norm_R,
-                norm_R_ref,
-                cfl,
                 ls_cfg,
                 comm;
                 freeze_limiter = limiter_frozen,
@@ -260,12 +270,7 @@ function solve_steady!(
         norm_R_prev = norm_R
         norm_R = ls_res.norm_R
         eq_norms = ls_res.eq_norms
-        α_prev = ls_res.α
         prev_lin_res = lin_res
-
-        zh_Q_new = η_zh * zh_Q + 1.0
-        zh_C = (η_zh * zh_Q * zh_C + norm_R) / zh_Q_new
-        zh_Q = zh_Q_new
 
         mem = query_memory_mib(comm)
         peak_rss_max = max(peak_rss_max, mem.rss_max_mib)
@@ -307,10 +312,7 @@ function solve_steady!(
             norm_R0 = norm_R0_final
             eq_ref = eq_ref_final
             norm_R_prev = norm_R
-            zh_Q = 1.0
-            zh_C = norm_R
             η_prev = 0.0
-            α_prev = ls_cfg.α_init
             cfl = clamp(startup_cfg.cfl_after_switch, ptc.cfl_min, ptc.cfl_max)
             force_rebuild = true
             if !isfinite(norm_R)
@@ -377,13 +379,9 @@ function solve_steady!(
         status = :converged
         termination_reason = "Converged"
     elseif status != :diverged
-        rel_end = norm_R / norm_R0
-        if !isfinite(norm_R) || rel_end > 10.0
+        if !isfinite(norm_R)
             status = :diverged
-            termination_reason = !isfinite(norm_R) ?
-                                 "Non-finite residual norm (NaN/Inf)" :
-                                 @sprintf("Residual grew >10x initial norm without converging (rel_R=%.3e)",
-                rel_end)
+            termination_reason = "Non-finite residual norm (NaN/Inf)"
         else
             status = :max_iterations
             termination_reason = "Reached max_iterations without meeting convergence tolerance"
@@ -407,7 +405,8 @@ function solve_steady!(
         peak_rss_total,
         history,
         status,
-        termination_reason
+        termination_reason,
+        limiter_frozen
     )
     meta_status = status == :converged ? "CONVERGED" :
                   (status == :diverged ? "DIVERGED" : "STOPPED")

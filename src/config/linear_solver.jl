@@ -48,7 +48,8 @@ end
 """
     EisenstatWalkerCriterion <: AbstractConvergenceCriterion
 
-Dynamic forcing-term convergence criterion for inexact Newton-Krylov methods.
+Dynamic forcing-term convergence criterion (Eisenstat & Walker 1996, Choice 2; Kelley 2003)
+for inexact Newton-Krylov methods.
 """
 struct EisenstatWalkerCriterion <: AbstractConvergenceCriterion
     η_init::Float64
@@ -61,17 +62,17 @@ end
 function EisenstatWalkerCriterion(
         η_init::Float64, η_max::Float64, γ_ew::Float64, α_ew::Float64
 )
-    return EisenstatWalkerCriterion(η_init, η_max, γ_ew, α_ew, 1.0e-6)
+    return EisenstatWalkerCriterion(η_init, η_max, γ_ew, α_ew, 1.0e-12)
 end
 
 config_name(::Type{EisenstatWalkerCriterion}) = "eisenstat_walker"
 
 function from_config(::Type{EisenstatWalkerCriterion}, dict::AbstractDict)
     η_init = parse_float(get(dict, "eta_init", 0.1), "eisenstat_walker.eta_init")
-    η_max = parse_float(get(dict, "eta_max", 0.1), "eisenstat_walker.eta_max")
+    η_max = parse_float(get(dict, "eta_max", 0.5), "eisenstat_walker.eta_max")
     γ_ew = parse_float(get(dict, "gamma", 0.9), "eisenstat_walker.gamma")
     α_ew = parse_float(get(dict, "alpha", 2.0), "eisenstat_walker.alpha")
-    η_min = parse_float(get(dict, "eta_min", 1.0e-6), "eisenstat_walker.eta_min")
+    η_min = parse_float(get(dict, "eta_min", 1.0e-12), "eisenstat_walker.eta_min")
     return EisenstatWalkerCriterion(η_init, η_max, γ_ew, α_ew, η_min)
 end
 

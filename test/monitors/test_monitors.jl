@@ -205,6 +205,137 @@ using Euler3DImplicit: MPI, SVector, YAML, dot, evaluate_monitors, nondim_primit
         @test by_name["M_vol_min"] - 1e-12 <= by_name["M_vol_ks200"] < by_name["M_vol_ks10"]
     end
 
+    @testset "Signed mass_flow_average: Negative Net Flux, Zero-Crossing & Flux Conservation" begin
+        # 1. Negative net mass flow (inlet) must return exact uniform value (not 0).
+        U_uni = Matrix{Float64}(undef, 5, dmesh.n_local)
+        W_uni_dim = SVector(1.15, 0.0, 0.0, 180.0, 82000.0)
+        W_uni_nd = nondim_primitive(W_uni_dim, ref)
+        U_uni_nd = primitive_to_conservative(W_uni_nd, gas_nd)
+        for i in 1:(dmesh.n_local), q in 1:5
+
+            U_uni[q, i] = U_uni_nd[q]
+        end
+
+        mons_in = parse_monitors([
+            Dict("name" => "inlet_mdot", "type" => "mass_flow",
+                "patch_name" => ["FlowDomain.Inlet"]),
+            Dict("name" => "inlet_p0_mfa", "type" => "mass_flow_average",
+                "field" => "total_pressure", "patch_name" => ["FlowDomain.Inlet"]),
+            Dict("name" => "inlet_p0_area", "type" => "area_average",
+                "field" => "total_pressure", "patch_name" => ["FlowDomain.Inlet"])
+        ])
+        cfg_in = SimulationConfig(
+            base_cfg.metadata, base_cfg.mesh, base_cfg.physics, base_cfg.solver,
+            base_cfg.output, mons_in
+        )
+        res_in, topo_in = resolve_monitors(dmesh, disc, cfg_in, MPI.COMM_NULL)
+        vals_in = evaluate_monitors(res_in, topo_in, U_uni, disc, MPI.COMM_NULL)
+        @test vals_in[1] < 0.0
+        @test vals_in[2] ≈ vals_in[3] rtol = 1.0e-12
+
+        # 2. Partial backflow on outlet: signed weighting satisfies exact flux conservation
+        #    mdot_net * H_mfa == sum_k (dm_k * H_k).
+        mons_out = parse_monitors([
+            Dict("name" => "out_mdot", "type" => "mass_flow",
+                "patch_name" => ["FlowDomain.Outlet"]),
+            Dict("name" => "out_H_mfa", "type" => "mass_flow_average",
+                "field" => "total_enthalpy", "patch_name" => ["FlowDomain.Outlet"])
+        ])
+        cfg_out = SimulationConfig(
+            base_cfg.metadata, base_cfg.mesh, base_cfg.physics, base_cfg.solver,
+            base_cfg.output, mons_out
+        )
+        res_out, topo_out = resolve_monitors(dmesh, disc, cfg_out, MPI.COMM_NULL)
+        rmon_H = res_out[findfirst(k -> mons_out[k].name == "out_H_mfa", topo_out)]
+        pdata_out = rmon_H.pdata
+        bc_out = rmon_H.bc
+
+        U_mix = copy(U_uni)
+        n_out_nodes = length(pdata_out.owned_nodes)
+        n_bf = max(1, div(n_out_nodes, 4))
+        for (k, node) in enumerate(pdata_out.owned_nodes)
+            W_k = if k <= n_bf
+                # Local backflow with distinct temperature/enthalpy
+                SVector(0.95, 0.0, 0.0, -0.15, 0.72)
+            else
+                # Stronger outflow so net mass flow stays strictly positive
+                SVector(1.02, 0.0, 0.0, 0.45, 0.82)
+            end
+            Uk = primitive_to_conservative(W_k, gas_nd)
+            for q in 1:5
+                U_mix[q, node] = Uk[q]
+            end
+        end
+        halo_exchange!(U_mix, disc.halo_plan, MPI.COMM_NULL)
+
+        vals_out = evaluate_monitors(res_out, topo_out, U_mix, disc, MPI.COMM_NULL)
+        mdot_net, H_mfa = vals_out[1], vals_out[2]
+        @test mdot_net > 0.0
+
+        m_scale = ref.ρ_ref * ref.u_ref * ref.L_ref^2
+        H_scale = field_reference_scale(TotalEnthalpyField(), ref)
+        hand_flux = 0.0
+        has_neg = false
+        has_pos = false
+        for k in eachindex(pdata_out.owned_nodes)
+            node = pdata_out.owned_nodes[k]
+            S = SVector(
+                pdata_out.owned_normals[1, k],
+                pdata_out.owned_normals[2, k],
+                pdata_out.owned_normals[3, k]
+            )
+            area = norm(S)
+            area <= 0.0 && continue
+            n_u = S / area
+            Wi = conservative_to_primitive(
+                SVector(U_mix[1, node], U_mix[2, node], U_mix[3, node],
+                    U_mix[4, node], U_mix[5, node]),
+                gas_nd
+            )
+            dm = Euler3DImplicit._bc_discrete_mass_flux(
+                Wi, S, n_u, bc_out, disc.flux, gas_nd, 0.0
+            )
+            has_neg |= dm < 0.0
+            has_pos |= dm > 0.0
+            hand_flux += (dm * m_scale) *
+                         (evaluate_field(TotalEnthalpyField(), Wi, n_u, gas_nd) * H_scale)
+        end
+        @test has_neg && has_pos
+        @test mdot_net * H_mfa ≈ hand_flux rtol = 1.0e-12
+
+        # 3. Smooth differentiability across dm_k = 0 (left & right slopes match).
+        node0 = pdata_out.owned_nodes[1]
+        S0 = SVector(
+            pdata_out.owned_normals[1, 1],
+            pdata_out.owned_normals[2, 1],
+            pdata_out.owned_normals[3, 1]
+        )
+        n0 = S0 / norm(S0)
+        p_spec_nd = bc_out.static_pressure
+        T_back_nd = bc_out.backflow_temperature
+        ρ_zero = p_spec_nd / (gas_nd.R * T_back_nd)
+        eval_at_w(w_val) = begin
+            U_tmp = copy(U_uni)
+            Uk = primitive_to_conservative(SVector(ρ_zero, 0.0, 0.0, w_val, p_spec_nd), gas_nd)
+            for q in 1:5
+                U_tmp[q, node0] = Uk[q]
+            end
+            dm0 = Euler3DImplicit._bc_discrete_mass_flux(
+                SVector(ρ_zero, 0.0, 0.0, w_val, p_spec_nd),
+                S0, n0, bc_out, disc.flux, gas_nd, 0.0
+            )
+            return evaluate_monitors(res_out, topo_out, U_tmp, disc, MPI.COMM_NULL)[2], dm0
+        end
+        h_w = 1.0e-5
+        H0, dm_0 = eval_at_w(0.0)
+        Hp, dm_p = eval_at_w(h_w)
+        Hm, dm_m = eval_at_w(-h_w)
+        @test abs(dm_0) < 1.0e-14 && dm_m < 0.0 < dm_p
+        slope_r = (Hp - H0) / h_w
+        slope_l = (H0 - Hm) / h_w
+        @test abs(slope_r - slope_l) / max(abs(slope_r), abs(slope_l), 1.0e-12) < 1.0e-4
+    end
+
     @testset "MonitorManager CSV Recording inside solve_steady!" begin
         tmp = mktempdir()
         mons = parse_monitors([

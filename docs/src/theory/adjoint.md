@@ -38,17 +38,13 @@ Thus, solving for the discrete adjoint vector $\boldsymbol{\psi}$ requires one t
 - **Symmetric Reversible MPI `EnzymeRules`**:
   - Forward `halo_exchange!` scatters owned columns to halo/periodic-ghost columns; its exact adjoint partner [`halo_accumulate!`](@ref) gathers halo/periodic-ghost adjoints back onto owning columns (`+=`) and zeroes the ghost slots, satisfying $\langle z, J v \rangle_{\Omega} = \langle v, J^{\mathsf{T}} z \rangle_{\Omega}$ to machine precision (`< 1e-13`) across MPI ranks.
   - Global scalar sums (`_mpi_sum`) are self-adjoint under reverse mode (`allreduce(+)` on inputs); parallel extrema (`_mpi_extrema`) use a zero-derivative `EnzymeRule`, which is exact for shift-invariant KS aggregation ($\partial \mathrm{KS}/\partial \tilde{q}_{\mathrm{ext}} \equiv 0$, while non-smooth raw `min`/`max` monitors are rejected for `adjoint: true` at config validation).
-- **Right-Preconditioned Transpose GMRES & Adjoint-PTC**: The assembled 1st-order Jacobian $M_1$ is transposed into a preallocated buffer $M_1^{\mathsf{T}}$ via `transpose_block_csr!` (swapping $(i, j)$ 5×5 blocks with transpose $B^{\mathsf{T}}$) and factored into a transpose Point-Block ILU(0) preconditioner $P_1^{\mathsf{T}}$. For stiff transonic/average-outlet cases where pure steady GMRES stagnates, setting finite `solver.adjoint.ptc_cfl` activates **Adjoint-PTC** defect correction:
+- **Right-Preconditioned Transpose Krylov & SER Adjoint-PTC**: The steady 1st-order Jacobian $M_1$ is assembled once and transposed into a preallocated steady buffer $M_1^{\mathsf{T}}$ via `transpose_block_csr!` (swapping $(i, j)$ 5×5 blocks with transpose $B^{\mathsf{T}}$), then factored into a transpose Point-Block ILU(0) preconditioner $P_1^{\mathsf{T}}$ for `GMRES` (default) or `BiCGSTAB` (`solver.adjoint.solver`). For stiff transonic cases where pure steady Krylov stagnates, configuring `solver.adjoint.ptc` (or the `ptc_cfl` shorthand) activates **Adjoint-PTC** defect correction:
   ```math
-  \left[\frac{V}{\Delta\tau_m} I_5 + \left(\frac{\partial\mathbf{R}}{\partial\mathbf{U}}\right)^{\mathsf{T}}\right]\Delta\boldsymbol{\psi}_m = r_m, \qquad
+  \left[\operatorname{diag}\!\left(\frac{V_i}{\Delta\tau_{m,i}} I_5\right) + \left(\frac{\partial\mathbf{R}}{\partial\mathbf{U}}\right)^{\mathsf{T}}\right]\Delta\boldsymbol{\psi}_m = r_m, \qquad
   r_m = \left(\frac{\partial J}{\partial\mathbf{U}}\right)^{\mathsf{T}} - \left(\frac{\partial\mathbf{R}}{\partial\mathbf{U}}\right)^{\mathsf{T}} \boldsymbol{\psi}_m,
   ```
-  ramping $\mathrm{CFL}$ by $4\times$ per outer defect-correction step until $\|r_m\|_2 / \|r_0\|_2 \le \text{tol}$. Here $r_m$ represents the residual for the adjoint equation.
-
-!!! warning "Warning"
-    Current implementation is wrong. the CFL ramping mechanism shall be replaced by adaptive ones, and the preconditioner should be checked if the transient part is included.
-
-    Also, more advanced Krylov solvers (subspace collecting) should be used to overcome the stall difficulties.
+  where $r_m$ is the steady adjoint residual. At each outer step $m$, the transient preconditioner reuses the pre-assembled steady $M_1^{\mathsf{T}}$ base—adding only the diagonal mass blocks $(V_i / \Delta\tau_{m,i}) I_5$ before `factorize!` without re-running Enzyme assembly—and evolves $\mathrm{CFL}_m$ adaptively using the same `AbstractPTCConfig` / SER `update_cfl` & `shrink_cfl` logic as the primal solver until $\|r_m\|_2 / \|r_0\|_2 \le \text{tol}$.
+- **Limiter-Freezing Consistency**: When the primal solve converged with `limiter_freezing` active, `solve` passes `freeze_limiter = result.limiter_frozen` into `solve_adjoints!` so both the transpose VJP (`AdjointLinearOperator`) and Lagrangian total-derivative evaluation differentiate the exact converged operator $\mathbf{R}_{\mathrm{frozen}}(\mathbf{U}^*; \boldsymbol{\Psi}_{\mathrm{frozen}}) = \mathbf{0}$.
 
 ## Coupled Shape & Boundary Derivative Evaluation
 

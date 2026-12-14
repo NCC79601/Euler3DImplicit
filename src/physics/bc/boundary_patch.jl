@@ -4,7 +4,7 @@
 Nondimensional boundary patch connectivity and geometry for a single BC entry.
 - `owned_nodes` (`1:n_owned`) and `owned_normals` (`3 × n_bc_nodes`) support node-based BCs;
 - `face_v1`, `face_v2`, `face_v3`, and `face_areas` (`3 × n_bc_faces`, strictly outward)
-  support face-loop Galerkin BCs such as `slip_wall`.
+  support face-loop linearly-exact median-dual boundary pressure quadrature (e.g., `slip_wall`).
 """
 struct BoundaryPatchData{T <: AbstractFloat}
     name::String

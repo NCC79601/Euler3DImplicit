@@ -43,8 +43,9 @@ end
 """
     BacktrackingLineSearchConfig <: AbstractLineSearchConfig
 
-Zhang-Hager non-monotone positivity- and relative-change-constrained backtracking line
-search with smooth CFL rise envelope and optional Kelley 3-point quadratic step prediction.
+Monotone Armijo backtracking line search on the PTC nonlinear residual with analytical
+positivity/relative-change step limiting and optional 2-point quadratic / 3-point cubic
+polynomial step prediction.
 """
 struct BacktrackingLineSearchConfig <: AbstractLineSearchConfig
     α_init::Float64
@@ -52,9 +53,6 @@ struct BacktrackingLineSearchConfig <: AbstractLineSearchConfig
     shrink::Float64
     max_steps::Int
     c1::Float64
-    μ_rise::Float64
-    cfl_ref::Float64
-    nonmonotone_window::Int
     max_rel_change::Float64
     use_quadratic_model::Bool
     σ_min::Float64
@@ -73,9 +71,6 @@ function BacktrackingLineSearchConfig(
         shrink,
         max_steps,
         1.0e-4,
-        1.5,
-        10.0,
-        5,
         0.5,
         true,
         0.1,
@@ -91,13 +86,6 @@ function from_config(::Type{BacktrackingLineSearchConfig}, dict::AbstractDict)
     shrink = parse_float(get(dict, "shrink", 0.5), "line_search.shrink")
     max_steps = parse_int(get(dict, "max_steps", 10), "line_search.max_steps")
     c1 = parse_float(get(dict, "c1", 1.0e-4), "line_search.c1")
-    μ_rise = parse_float(get(dict, "mu_rise", 1.5), "line_search.mu_rise")
-    raw_cfl_ref = haskey(dict, "cfl_ref") ? dict["cfl_ref"] :
-                  get(dict, "cfl_rise_threshold", 10.0)
-    cfl_ref = parse_float(raw_cfl_ref, "line_search.cfl_ref")
-    nonmonotone_window = parse_int(
-        get(dict, "nonmonotone_window", 5), "line_search.nonmonotone_window"
-    )
     max_rel_change = parse_float(get(dict, "max_rel_change", 0.5), "line_search.max_rel_change")
     use_quadratic_model = parse_bool(
         get(dict, "use_quadratic_model", true), "line_search.use_quadratic_model"
@@ -114,9 +102,6 @@ function from_config(::Type{BacktrackingLineSearchConfig}, dict::AbstractDict)
         shrink,
         max_steps,
         c1,
-        μ_rise,
-        cfl_ref,
-        nonmonotone_window,
         max_rel_change,
         use_quadratic_model,
         σ_min,

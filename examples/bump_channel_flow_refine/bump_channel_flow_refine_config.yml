@@ -50,9 +50,7 @@ physics:
     properties:
       static_pressure: 70e3
       backflow_temperature: 288.15
-      # pressure_mode: uniform
-      pressure_mode: average
-      profile_blend: 0.3
+      pressure_mode: uniform
   - name: wall
     type: slip_wall
     patch_name: ["FlowDomain.Wall", "FlowDomain.Wall_bump"]
@@ -136,9 +134,6 @@ solver:
       shrink: 0.5
       max_steps: 10
       c1: 1e-4
-      mu_rise: 1.5
-      cfl_ref: 10.0
-      nonmonotone_window: 5
       max_rel_change: 0.5
       use_quadratic_model: true
       quadratic_safeguard: [0.1, 0.5]

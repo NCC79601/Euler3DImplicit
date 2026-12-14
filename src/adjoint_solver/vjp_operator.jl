@@ -71,6 +71,10 @@ function KrylovGmresWorkspace(
     return KrylovGmresWorkspace(T, op.disc.n_owned, op.comm, adj_cfg.restart)
 end
 
+function KrylovBicgstabWorkspace(op::AdjointLinearOperator{T}) where {T <: AbstractFloat}
+    return KrylovBicgstabWorkspace(T, op.disc.n_owned, op.comm)
+end
+
 """
     compute_vjp!(
         w::AbstractVector{T},

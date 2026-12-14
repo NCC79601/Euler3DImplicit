@@ -1,23 +1,30 @@
 using Test
 using Euler3DImplicit
 using Euler3DImplicit: AdjointLinearOperator, BlockILU0Preconditioner,
-                       GeometryDiffTopology, JFNKLinearOperator, MPI,
-                       _build_adjoint_diff_workspace, assemble_jacobian_1st!,
-                       build_block_csr_pattern, compute_jvp!, compute_vjp!, dot,
+                       Enzyme, GeometryDiffTopology, JFNKLinearOperator, MPI,
+                       _build_adjoint_diff_workspace,
+                       _evaluate_active_residual_and_objective!,
+                       _evaluate_objective_root, _zero_active_buffers!,
+                       assemble_jacobian_1st!, build_block_csr_pattern, compute_jvp!,
+                       compute_residual_2nd!, compute_vjp!, dot, extract_bc_params,
                        factorize!, latest_monitor_values, norm, parse_monitors,
-                       recompute_geometry_and_wlsq!, transpose_block_csr, YAML
+                       recompute_geometry_and_wlsq!, solve_linear_system!,
+                       transpose_block_csr, YAML
 
 function _make_adjoint_test_config(
         out_dir::AbstractString;
         p_out::Float64 = 80.0e3,
         pressure_mode::String = "uniform",
         ptc_cfl::Float64 = Inf,
+        adj_solver::String = "GMRES",
+        adj_ptc::Union{Nothing, AbstractPTCConfig} = nothing,
         steady_tol::Float64 = 1.0e-10,
         export_vtk::Bool = true,
         include_ks::Bool = true,
         terminal_plot::Bool = false,
         first_order_startup::Bool = true,
-        cfl_init::Union{Nothing, Float64} = nothing
+        cfl_init::Union{Nothing, Float64} = nothing,
+        limiter_freezing::Union{Nothing, LimiterFreezingConfig} = nothing
 )::SimulationConfig
     base_cfg = load_config(
         joinpath(
@@ -35,8 +42,7 @@ function _make_adjoint_test_config(
                                         bc.patch_names,
                                         p_out,
                                         bc.backflow_temperature,
-                                        pressure_mode,
-                                        bc.profile_blend
+                                        pressure_mode
                                     ) : bc
                                     for bc in base_cfg.physics.boundary_conditions]
     phys = PhysicsConfig(
@@ -68,20 +74,35 @@ function _make_adjoint_test_config(
         ptc_use,
         nl.line_search,
         nl.preconditioner_lagging,
-        nl.limiter_freezing,
+        limiter_freezing === nothing ? nl.limiter_freezing : limiter_freezing,
         startup_use,
         ConstRelativeResidualDrop(steady_tol),
         nl.max_iterations
     )
-    adj_cfg = AdjointSolverConfig(
-        100,
-        500,
-        1.0e-10,
-        export_vtk,
-        "",
-        "adjoint_derivatives",
-        ptc_cfl
-    )
+    adj_cfg = if adj_ptc !== nothing || adj_solver != "GMRES"
+        AdjointSolverConfig(
+            adj_solver,
+            100,
+            500,
+            1.0e-10,
+            export_vtk,
+            "",
+            "adjoint_derivatives",
+            adj_ptc,
+            50,
+            1.0e-2
+        )
+    else
+        AdjointSolverConfig(
+            100,
+            500,
+            1.0e-10,
+            export_vtk,
+            "",
+            "adjoint_derivatives",
+            ptc_cfl
+        )
+    end
     solver_new = SolverConfig(
         base_cfg.solver.parallel,
         base_cfg.solver.linear_solver,
@@ -257,7 +278,7 @@ end
                 @test abs(adj_dir - fwd.dJ_total) / max(abs(fwd.dJ_total), 1.0e-30) < 1.0e-6
             end
 
-            # Adjoint-PTC equivalence on converged U
+            # S9-08: Adjoint-PTC (legacy shorthand + structured SER) and BiCGSTAB equivalence on converged U
             cfg_ptc = _make_adjoint_test_config(
                 joinpath(tmpdir, "ptc"); ptc_cfl = 100.0, export_vtk = false
             )
@@ -271,6 +292,144 @@ end
                 @test norm(a_inf.dJ_dX[:, 1:n_owned] .- a_ptc.dJ_dX[:, 1:n_owned]) /
                       max(norm(a_inf.dJ_dX[:, 1:n_owned]), 1.0e-30) < 1.0e-8
             end
+
+            cfg_bicg = _make_adjoint_test_config(
+                joinpath(tmpdir, "bicg");
+                adj_solver = "BiCGSTAB", export_vtk = false, include_ks = false
+            )
+            mon_bicg = MonitorManager(dmesh, disc, cfg_bicg, MPI.COMM_NULL)
+            adj_bicg = solve_adjoints!(
+                copy(U), dmesh, disc, ws, mon_bicg, cfg_bicg, MPI.COMM_NULL
+            )
+            for a_bicg in adj_bicg
+                a_ref = only([r for r in sim.adjoint if r.name == a_bicg.name])
+                @test a_bicg.converged
+                @test norm(a_ref.ψ[:, 1:n_owned] .- a_bicg.ψ[:, 1:n_owned]) /
+                      max(norm(a_ref.ψ[:, 1:n_owned]), 1.0e-30) < 1.0e-7
+                @test norm(a_ref.dJ_dX[:, 1:n_owned] .- a_bicg.dJ_dX[:, 1:n_owned]) /
+                      max(norm(a_ref.dJ_dX[:, 1:n_owned]), 1.0e-30) < 1.0e-7
+            end
+
+            # S9-07: Frozen-limiter primal-adjoint consistency (VJP identity & Forward-AD agreement)
+            ws_frz = ResidualWorkspace(dmesh)
+            R_tmp = zeros(Float64, 5, n_owned)
+            compute_residual_2nd!(
+                R_tmp, U, disc, ws_frz, MPI.COMM_NULL; freeze_limiter = false)
+            Δτ_one = ones(Float64, n_owned)
+            op_jvp_f = JFNKLinearOperator(
+                U, Δτ_one, disc, ws_frz;
+                prec = nothing, comm = MPI.COMM_NULL,
+                order = 2, include_time_term = false,
+                exchange_halo = true, freeze_limiter = true
+            )
+            op_vjp_f = AdjointLinearOperator(
+                U, Δτ_one, disc, ws_frz;
+                prec = nothing, comm = MPI.COMM_NULL,
+                order = 2, include_time_term = false,
+                exchange_halo = true, freeze_limiter = true
+            )
+            n_vec_f = 5 * n_owned
+            vf = [sin(0.29 * k) for k in 1:n_vec_f]
+            zf = [cos(0.37 * k) for k in 1:n_vec_f]
+            Jvf = compute_jvp!(similar(vf), op_jvp_f, vf; apply_prec = false)
+            JTzf = compute_vjp!(similar(zf), op_vjp_f, zf; apply_prec = false)
+            @test abs(dot(zf, Jvf) - dot(vf, JTzf)) / max(abs(dot(zf, Jvf)), 1.0e-30) <
+                  1.0e-13
+
+            cfg_frz = _make_adjoint_test_config(
+                joinpath(tmpdir, "frz");
+                export_vtk = false, include_ks = false,
+                limiter_freezing = LimiterFreezingConfig(true, 1.0e-2, 5)
+            )
+            sim_frz = solve(cfg_frz, MPI.COMM_NULL; print_stdout = false)
+            @test sim_frz.result.converged
+            @test sim_frz.result.limiter_frozen
+
+            # Verify frozen-limiter adjoint total derivative against exact frozen Forward-AD
+            ws_frz_chk = ResidualWorkspace(sim_frz.dmesh)
+            # Re-solve primal with exposed ws so we have the exact frozen Ψ for Forward-AD check
+            cfg_frz_direct = _make_adjoint_test_config(
+                joinpath(tmpdir, "frz_direct");
+                export_vtk = false, include_ks = false
+            )
+            mon_frz = MonitorManager(dmesh, disc, cfg_frz_direct, MPI.COMM_NULL)
+            adj_frz = solve_adjoints!(
+                copy(U), dmesh, disc, ws_frz, mon_frz, cfg_frz_direct, MPI.COMM_NULL;
+                freeze_limiter = true
+            )
+            drag_frz = only([r for r in adj_frz if r.name == "bump_drag"])
+            @test drag_frz.converged
+            obj_pos_f = findfirst(
+                orig -> cfg_frz_direct.monitors[orig].name == "bump_drag",
+                mon_frz.topo_order
+            )
+            diff_ws_f = _build_adjoint_diff_workspace(
+                dmesh, disc, mon_frz.resolved[1:obj_pos_f], obj_pos_f, cfg_frz_direct
+            )
+            copyto!(diff_ws_f.act.ws.Ψ, ws_frz.Ψ)
+            _zero_active_buffers!(diff_ws_f.dact)
+            bc_pack_f = extract_bc_params(cfg_frz_direct)
+            vX_f = copy(dX_dir)
+            halo_exchange!(vX_f, disc.halo_plan, MPI.COMM_NULL)
+            dJ_part_f = Enzyme.autodiff(
+                Enzyme.Forward,
+                _evaluate_active_residual_and_objective!,
+                Enzyme.Duplicated,
+                Enzyme.Duplicated(copy(dmesh.raw_mesh.coords), vX_f),
+                Enzyme.Duplicated(copy(bc_pack_f.values_dim), copy(dα_bc_dir)),
+                Enzyme.Duplicated(diff_ws_f.act, diff_ws_f.dact),
+                Enzyme.Const(U),
+                Enzyme.Const(disc),
+                Enzyme.Const(diff_ws_f.ctx),
+                Enzyme.Const(MPI.COMM_NULL),
+                Enzyme.Const(true)
+            )[1]
+            M1_f = build_block_csr_pattern(disc.topo, n_owned)
+            assemble_jacobian_1st!(
+                M1_f, U, Δτ_one, disc, MPI.COMM_NULL; include_time_term = false)
+            ilu_f = BlockILU0Preconditioner(M1_f)
+            factorize!(ilu_f, M1_f)
+            op_fwd_f = JFNKLinearOperator(
+                U, Δτ_one, disc, ws_frz; prec = ilu_f, comm = MPI.COMM_NULL,
+                order = 2, include_time_term = false, exchange_halo = true,
+                freeze_limiter = true
+            )
+            U_dot_f = zeros(Float64, 5, dmesh.n_local)
+            U_dot_own = zeros(Float64, 5, n_owned)
+            lin_f_cfg = LinearSolverConfig(
+                cfg_frz_direct.solver.linear_solver.backend,
+                "GMRES",
+                100,
+                cfg_frz_direct.solver.linear_solver.preconditioner,
+                ConstRelativeResidualDrop(1.0e-10),
+                500
+            )
+            cfg_fwd_f = SimulationConfig(
+                cfg_frz_direct.metadata, cfg_frz_direct.mesh, cfg_frz_direct.physics,
+                SolverConfig(
+                    cfg_frz_direct.solver.parallel, lin_f_cfg,
+                    cfg_frz_direct.solver.nonlinear_solver, cfg_frz_direct.solver.adjoint
+                ),
+                cfg_frz_direct.output, cfg_frz_direct.monitors
+            )
+            solve_linear_system!(U_dot_own, op_fwd_f, diff_ws_f.dact.R_buf, cfg_fwd_f)
+            U_dot_f[:, 1:n_owned] .= U_dot_own
+            halo_exchange!(U_dot_f, disc.halo_plan, MPI.COMM_NULL)
+            dJ_tan_f = Enzyme.autodiff(
+                Enzyme.Forward,
+                _evaluate_objective_root,
+                Enzyme.Duplicated,
+                Enzyme.Const(diff_ws_f.ctx.mons_tuple),
+                Enzyme.Const(obj_pos_f),
+                Enzyme.Duplicated(zeros(Float64, obj_pos_f), zeros(Float64, obj_pos_f)),
+                Enzyme.Duplicated(U, U_dot_f),
+                Enzyme.Const(disc),
+                Enzyme.Const(MPI.COMM_NULL)
+            )[1]
+            fwd_total_f = dJ_part_f + dJ_tan_f
+            adj_dir_f = dot(drag_frz.dJ_dX[:, 1:n_owned], dX_dir[:, 1:n_owned]) +
+                        dot([s[2] for s in drag_frz.bc_derivatives], dα_bc_dir)
+            @test abs(adj_dir_f - fwd_total_f) / max(abs(fwd_total_f), 1.0e-30) < 1.0e-6
 
             # Verify VTK, YAML, CSV, metadata, and live adjoint convergence history artifacts
             vtu_path = joinpath(tmpdir, "main", "adjoint_bump_adjoint.vtu")

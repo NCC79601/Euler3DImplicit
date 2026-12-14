@@ -1,6 +1,7 @@
 using Test
 using Euler3DImplicit: BlockILU0Preconditioner, CGNS_TETRA_4, CGNS_TRI_3,
-                       JFNKLinearOperator, KrylovGmresWorkspace, MPI, SMatrix, SVector,
+                       JFNKLinearOperator, KrylovBicgstabWorkspace, KrylovGmresWorkspace,
+                       MPI, SMatrix, SVector, _solve_right_preconditioned_bicgstab!,
                        assemble_jacobian_1st!, block_matvec!, build_block_csr_pattern,
                        build_local_distributed_mesh, compute_forcing_term, compute_jvp!,
                        compute_local_timestep!, compute_residual_1st!,
@@ -280,6 +281,28 @@ end
         @test (@allocated factorize!(ilu, M)) == 0
         @test (@allocated ldiv!(z, ilu, v)) == 0
 
+        # S9-11: BlockILU0 throws diagnostic ErrorException on singular / non-finite diagonal blocks
+        M_sing = build_block_csr_pattern(disc.topo, disc.n_owned)
+        copyto!(M_sing.blocks, M.blocks)
+        for p in M_sing.row_ptr[2]:(M_sing.row_ptr[3] - 1)
+            M_sing.blocks[p] = zero(SMatrix{5, 5, Float64, 25})
+        end
+        ilu_sing = BlockILU0Preconditioner(M_sing)
+        err_sing = try
+            factorize!(ilu_sing, M_sing)
+            nothing
+        catch e
+            e
+        end
+        @test err_sing isa ErrorException
+        @test occursin("vertex 2", err_sing.msg)
+
+        M_nan = build_block_csr_pattern(disc.topo, disc.n_owned)
+        copyto!(M_nan.blocks, M.blocks)
+        M_nan.blocks[M_nan.diag_ptr[1]] = fill(NaN, SMatrix{5, 5, Float64, 25})
+        ilu_nan = BlockILU0Preconditioner(M_nan)
+        @test_throws ErrorException factorize!(ilu_nan, M_nan)
+
         R2 = zeros(Float64, 5, disc.n_owned)
         compute_residual_2nd!(R2, U, disc, ws)
 
@@ -310,16 +333,41 @@ end
         @test ΔU_ws1 ≈ ΔU_prec atol = 1.0e-12
         @test ΔU_ws2 ≈ 0.5 .* ΔU_prec atol = 1.0e-10
 
+        # Verify right-preconditioned BiCGSTAB helper matches GMRES solution
+        bicg_ws = KrylovBicgstabWorkspace(op_prec)
+        ΔU_bicg = zeros(Float64, 5, disc.n_owned)
+        res_bicg = _solve_right_preconditioned_bicgstab!(
+            ΔU_bicg, op_prec, R2, -1.0, 1.0e-8, 200, bicg_ws
+        )
+        @test res_bicg.converged
+        @test res_bicg.rel_residual < 1.0e-7
+        @test norm(vec(ΔU_bicg) - vec(ΔU_prec)) / norm(vec(ΔU_prec)) < 1.0e-6
+
         # Verify unpreconditioned residual ‖A ΔU + R₂‖ / ‖R₂‖ directly
         w_chk = compute_jvp!(similar(v), op_prec, vec(ΔU_prec); apply_prec = false)
         true_rel = norm(w_chk .+ vec(R2)) / norm(vec(R2))
         @test true_rel < 1.0e-7
 
-        # Eisenstat-Walker (including α_prev < 0.5 safeguard) & unsupported backend checks
-        ew = EisenstatWalkerCriterion(0.1, 0.2, 0.9, 2.0, 1.0e-6)
-        @test compute_forcing_term(ew, 1.0e-3, 0.0, 0.0) == 0.1
-        @test compute_forcing_term(ew, 1.0e-4, 1.0e-2, 0.1) >= 1.0e-6
-        @test compute_forcing_term(ew, 0.99, 1.0, 0.08; α_prev = 0.25) <= 0.08
+        # S9-02: Eisenstat-Walker Choice 2 defaults, >0.1 safeguard & Kelley final-iteration floor
+        ew_def = from_config(EisenstatWalkerCriterion, Dict{String, Any}())
+        @test ew_def.η_init == 0.1
+        @test ew_def.η_max == 0.5
+        @test ew_def.γ_ew == 0.9
+        @test ew_def.α_ew == 2.0
+        @test ew_def.η_min == 1.0e-12
+        @test compute_forcing_term(ew_def, 1.0e-3, 0.0, 0.0) == 0.1
+        # Choice 2 safeguard activates under eta_max=0.5: 0.9 * 0.4^2 = 0.144 > 0.1
+        @test compute_forcing_term(ew_def, 1.0e-4, 1.0e-2, 0.4) ≈ 0.144
+        # Below 0.1 threshold safeguard is inactive: 0.9 * 0.3^2 = 0.081 <= 0.1
+        @test compute_forcing_term(ew_def, 1.0e-4, 1.0e-2, 0.3) ≈ 0.9e-4
+        # Kelley (2003, p. 63) final-iteration oversolving floor: 0.5 * τ_t / ||R_k||
+        @test compute_forcing_term(ew_def, 2.0e-10, 1.0e-8, 0.1; nl_abs_tol = 1.0e-10) ≈
+              0.25
+        # Clamped above by η_max = 0.5 when 0.5 * τ_t / ||R_k|| > η_max
+        @test compute_forcing_term(ew_def, 5.0e-11, 1.0e-8, 0.1; nl_abs_tol = 1.0e-10) ==
+              0.5
+        # Safety lower clamp η_min when nl_abs_tol == 0
+        @test compute_forcing_term(ew_def, 1.0e-20, 1.0, 0.1) == 1.0e-12
         @test compute_forcing_term(ConstRelativeResidualDrop(1.0e-4), 1.0, 2.0, 0.5) ==
               1.0e-4
 

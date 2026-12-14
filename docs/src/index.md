@@ -12,16 +12,16 @@
 - **3D Unstructured Median-Dual Discretization**:
   - Reads Simcenter STAR-CCM+ HDF5 [`.cgns`](https://cgns.org/) tetrahedral meshes with automatic translational periodic patch matching (periodic ghost 1-ring halo).
   - Nondimensionalized ideal-gas Euler equations with second-order weighted least-squares (WLSQ) primitive gradients, smooth Nishikawa R3 or Venkatakrishnan limiters, and HLLC Riemann fluxes.
-  - Weak Riemann boundary enforcement for `slip_wall`, subsonic `inlet`, `supersonic_inlet`, subsonic/supersonic `outlet` (with both pointwise `uniform` and area-weighted `average` static pressure + `profile_blend` modes), and `farfield`.
+  - Weak Riemann boundary enforcement for `slip_wall`, subsonic `inlet`, `supersonic_inlet`, subsonic/supersonic `outlet` (with pointwise `uniform` and opt-in area-weighted `average` static pressure plus normal total-condition backflow), and `farfield`.
 - **Distributed MPI Parallelism & Preconditioning**:
   - Periodic-contracted [`Metis.jl`](https://github.com/JuliaSparse/Metis.jl) graph partitioning, element-based 1-ring halo + periodic ghost communication plans (`HaloPlan`), and [`SymRCM.jl`](https://github.com/PetrKryslUCSD/SymRCM.jl) local vertex reordering with halo slots trailing owned DOFs.
-  - Right-preconditioned restarted GMRES ([`Krylov.jl`](https://github.com/JuliaSmoothOptimizers/Krylov.jl) + `MPIVector`) accelerated by exact edge-local forward-mode `Enzyme` 1st-order block Jacobian assembly, 0-overlap Restricted Additive Schwarz (RAS), and `5×5` `SMatrix` (using [`StaticArrays.jl`](https://github.com/JuliaArrays/StaticArrays.jl)) Point-Block ILU(0).
+  - Right-preconditioned restarted GMRES / BiCGSTAB ([`Krylov.jl`](https://github.com/JuliaSmoothOptimizers/Krylov.jl) + `MPIVector`) accelerated by exact edge-local forward-mode `Enzyme` 1st-order block Jacobian assembly, 0-overlap Restricted Additive Schwarz (RAS), and `5×5` `SMatrix` (using [`StaticArrays.jl`](https://github.com/JuliaArrays/StaticArrays.jl)) Point-Block ILU(0).
 - **Nonlinear Globalization & Acceleration**:
   - Pseudo-Transient Continuation (PTC) with Switched Evolution Relaxation (SER) and coordinate-projected spectral radius time steps.
-  - Non-monotone backtracking line search with Gaussian low-CFL rise envelope, 3-point quadratic step prediction, positivity/relative-change safeguards, 1st-order warm-start, adaptive preconditioner lagging, and limiter freezing.
+  - Analytical positivity/relative-change step limiting and monotone Armijo backtracking line search on the PTC nonlinear residual $\mathbf{G}_k(\mathbf{U})$ with 2-point quadratic / 3-point cubic step prediction, 1st-order warm-start, adaptive preconditioner lagging, and limiter freezing.
 - **Physical Monitors & Discrete Adjoint Solver**:
   - Composite monitors evaluated in SI physical units, supporting basic algebraic operations including shift-stabilized Kreisselmeier-Steinhauser (KS) smooth extrema.
-  - Discrete adjoint solver with custom reversible MPI `EnzymeRules`, transpose Point-Block ILU(0), Adjoint-PTC defect-correction stabilization (although not tested yet), and geometric ($\mathrm{d}J/\mathrm{d}\mathbf{X}$) + boundary-parameter ($\mathrm{d}J/\mathrm{d}\boldsymbol{\alpha}_{\mathrm{bc}}$) derivatives verified against Forward-AD and central finite differences.
+  - Discrete adjoint solver with custom reversible MPI `EnzymeRules`, transpose Point-Block ILU(0), SER Adjoint-PTC defect-correction stabilization, and geometric ($\mathrm{d}J/\mathrm{d}\mathbf{X}$) + boundary-parameter ($\mathrm{d}J/\mathrm{d}\boldsymbol{\alpha}_{\mathrm{bc}}$) derivatives verified against Forward-AD and central finite differences.
 - **Extensibility & Live Diagnostics**:
   - [`InteractiveUtils.subtypes`](https://docs.julialang.org/en/v1/stdlib/InteractiveUtils/#InteractiveUtils.subtypes)-based self-discovering YAML configuration system, structured logs (`solver.log`, `adjoint_solver.log`), terminal Unicode Braille convergence plots, `.vtu`/`.pvtu` export for ParaView, and a modular Dash live monitoring app.
 
