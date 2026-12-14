@@ -15,7 +15,7 @@ All solver outputs are written on MPI rank 0 to `output.directory` (with distrib
 | `adjoint_history.csv` | Discrete adjoint runs | Per-objective GMRES / Adjoint-PTC residual history (`objective,iter,abs_residual,rel_residual,ptc_step,cfl,wall_time_s`). |
 | `adjoint_meta.yml` | Discrete adjoint runs | Atomically updated YAML metadata for the adjoint stage (`status`: `Running`/`CONVERGED`/`PARTIAL`/`FAILED`, `n_objectives`, `n_converged`, `total_gmres_iters`, per-objective summary). |
 | `adjoint_derivatives.yml` & `.csv` | Discrete adjoint runs (`derivative_file != ""`) | Scalar non-geometric boundary-condition total derivatives $\mathrm{d}J/\mathrm{d}\boldsymbol{\alpha}_{\mathrm{bc}}$ in physical units. |
-| `<vtk_prefix>.vtu` / `.pvtu` | `output.write_vtk: true` | Dimensional primal fields: `Density`, `Velocity`, `VelocityMag`, `Pressure`, `Temperature`, `Mach`, `TotalPressure`, `TotalTemperature`, `Entropy`, `Rank`. |
+| `<vtk_prefix>.vtu` / `.pvtu` | `output.write_vtk: true` | Dimensional primal fields: `Density`, `Velocity`, `Pressure`, `Temperature`, `Mach`, `TotalPressure`, `TotalTemperature`, `Rank`. |
 | `<adj_vtk_prefix>.vtu` / `.pvtu` | `solver.adjoint.export_vtk: true` | Adjoint state components `<obj>_psi_{rho,rhou,rhov,rhow,rhoE}`, volumetric shape derivative vectors `<obj>_dJ_dX`, and magnitudes `<obj>_dJ_dX_mag`. |
 
 ## Convergence History Schemas
@@ -37,7 +37,7 @@ All solver outputs are written on MPI rank 0 to `output.directory` (with distrib
 
 ### Structured YAML Summaries (`monitors.yml` & `adjoint_derivatives.yml`)
 
-`monitors.yml` records every configured monitor regardless of `output: true/false`, making post-processing scripts independent of CSV column filtering:
+`monitors.yml` records every configured monitor regardless of `output: true/false`:
 
 ```yaml
 case_name: "bump_channel_flow_refine"
@@ -65,8 +65,8 @@ julia --project=apps/dashboard -e 'using Pkg; Pkg.instantiate()'
 julia --project=apps/dashboard apps/dashboard/app.jl examples --host 127.0.0.1 --port 8050
 ```
 
-Open `http://127.0.0.1:8050` in a browser. The dashboard recursively scans the target directory for active or completed runs (`solver_history.csv`, plus legacy `residuals.csv` runs), polls live runs at a configurable interval, and renders:
-- Multi-run comparison for global and per-equation residuals (Normalized or Raw L2, Log or Linear scale, optional iteration-0 skip),
+Open `http://127.0.0.1:8050` (or simply `http://localhost:8050`) in a browser. The dashboard recursively scans the target directory for active or completed runs (`solver_history.csv`), polls live runs at a configurable interval, and renders:
+- Multi-run comparison for global and per-equation residuals,
 - CFL evolution, GMRES & JVP work per step, and cross-rank RSS memory usage,
 - Monitor history curves (`monitor_history.csv`) and per-objective adjoint GMRES convergence (`adjoint_history.csv`),
-- Summary tables backed by `solver_meta.yml` (with backward-compatible fallback to `run_meta.json`).
+- Summary tables backed by `solver_meta.yml`.

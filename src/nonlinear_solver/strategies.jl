@@ -16,19 +16,17 @@ function _should_rebuild_preconditioner(
         lag::FixedIntervalLagging,
         iter::Int,
         last_build_iter::Int,
-        cfl::Float64,
-        last_build_cfl::Float64,
+        ::Float64,
+        ::Float64,
         prev_lin_res::LinearSolveResult,
         ::Int,
-        max_lin_iters::Int,
+        ::Int,
         force_rebuild::Bool
 )::Bool
     force_rebuild && return true
     iter <= 1 && return true
     (iter - last_build_iter) >= lag.interval && return true
-    (cfl >= 2.0 * last_build_cfl || cfl <= 0.5 * last_build_cfl) && return true
     !prev_lin_res.converged && return true
-    prev_lin_res.n_iters >= max(30, div(max_lin_iters, 2)) && return true
     return false
 end
 

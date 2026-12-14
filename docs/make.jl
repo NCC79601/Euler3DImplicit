@@ -1,5 +1,8 @@
 using Documenter
+using DocumenterCitations
 using Euler3DImplicit
+
+bib = CitationBibliography("src/refs.bib"; style = :numeric)
 
 DocMeta.setdocmeta!(
     Euler3DImplicit,
@@ -31,19 +34,22 @@ makedocs(
             "Outputs & Live Dashboard" => "guide/outputs_and_dashboard.md"
         ],
         "Configuration Reference" => "reference/configuration.md",
-        "Theory & Algorithms" => [
+        "Theory" => [
             "Spatial Discretization" => "theory/spatial_discretization.md",
             "Boundary Conditions" => "theory/boundary_conditions.md",
-            "Linear Solver & Parallelism" => "theory/linear_solver.md",
-            "Nonlinear Solver & Globalization" => "theory/nonlinear_solver.md",
-            "Monitors & Discrete Adjoint" => "theory/monitors_and_adjoint.md"
+            "Linear Solver" => "theory/linear_solver.md",
+            "Nonlinear Solver" => "theory/nonlinear_solver.md",
+            "Monitors" => "theory/monitors.md",
+            "Discrete Adjoint" => "theory/adjoint.md"
         ],
         "Public API" => "api/public_api.md",
         "Developer Guide" => [
             "Architecture & AD Invariants" => "dev/architecture.md",
             "Testing & Coverage" => "dev/testing_and_coverage.md"
-        ]
-    ]
+        ],
+        "References" => "references.md"
+    ],
+    plugins = [bib]
 )
 
 deploydocs(

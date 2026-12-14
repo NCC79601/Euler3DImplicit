@@ -72,14 +72,19 @@ function _compute_wlsq_qr_coeffs!(
         end
 
         r13 = zero(T)
-        r23 = zero(T)
         for k in 1:m
             r13 += q_buf[1, k] * q_buf[3, k]
+        end
+        for k in 1:m
+            q_buf[3, k] -= r13 * q_buf[1, k]
+        end
+        r23 = zero(T)
+        for k in 1:m
             r23 += q_buf[2, k] * q_buf[3, k]
         end
         s33 = zero(T)
         for k in 1:m
-            v = q_buf[3, k] - r13 * q_buf[1, k] - r23 * q_buf[2, k]
+            v = q_buf[3, k] - r23 * q_buf[2, k]
             q_buf[3, k] = v
             s33 += v * v
         end

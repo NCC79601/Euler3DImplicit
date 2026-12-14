@@ -46,7 +46,7 @@ end
 | `U` | `Matrix{Float64}` (`5 × n_local`) | Nondimensional conservative flow state $\mathbf{U} = (\rho, \rho u, \rho v, \rho w, \rho E)^{\mathsf{T}}$. |
 | `result` | [`NonlinearSolveResult`](@ref) | Primal convergence status, residual history, GMRES/JVP counts, and peak RSS telemetry. |
 | `monitors` | `Union{Nothing, MonitorManager}` | Evaluated monitor histories and latest values (`latest_monitor_values(sim.monitors)`). |
-| `adjoint` | `Vector{AdjointObjectiveResult}` | Solved adjoint vectors $\psi$, shape derivatives `dJ_dX`, and `bc_derivatives` for each `adjoint: true` objective. |
+| `adjoint` | `Vector{AdjointObjectiveResult}` | Solved adjoint vectors $\boldsymbol{\psi}$, shape derivatives `dJ_dX`, and `bc_derivatives` for each `adjoint: true` objective. |
 | `vtk_files` | `Vector{String}` | Paths to written primal `.vtu` / `.pvtu` files (empty if `output.write_vtk = false`). |
 
 ## Staged Control (Mesh, Discretization, Solve & Verify)
@@ -54,14 +54,26 @@ end
 Each pipeline stage can also be called directly:
 
 ```julia
+# build distributed mesh
 dmesh = distribute_mesh(cfg, comm)
+
+# build discretizations
 disc = build_spatial_discretization(dmesh, cfg, comm)
+
+# create working vectors
 ws = ResidualWorkspace(dmesh)
 U = Matrix{Float64}(undef, 5, dmesh.n_local)
+
+# apply initial conditions
 initialize_flow!(U, cfg, disc)
+
+# create monitor manager
 mon_mgr = MonitorManager(dmesh, disc, cfg, comm)
 
+# perform primal solution
 result = solve_steady!(U, disc, ws, cfg, comm; monitor_manager = mon_mgr)
+
+# perform adjoint solution
 adj_results = solve_adjoints!(U, dmesh, disc, ws, mon_mgr, cfg, comm)
 ```
 
@@ -93,14 +105,14 @@ Euler3DImplicit.field_reference_scale(::KineticEnergyField, ref::ReferenceScales
 @inline function Euler3DImplicit.evaluate_field(
         ::KineticEnergyField,
         W::SVector{5, T},
-        ::SVector{3, T},
+        ::SVector{3, T}, # face normal, but here it is not needed
         ::GasProperties
 )::T where {T}
     return T(0.5) * (W[2]^2 + W[3]^2 + W[4]^2)
 end
 ```
 
-Once evaluated in the Julia session, `monitors:` entries with `field: kinetic_energy` resolve automatically, and unknown names list `"kinetic_energy"` among [`available_names`](@ref)`(AbstractFieldQuantity)`.
+Once evaluated in the Julia session, the `monitors:` entries with `field: kinetic_energy` in the configuration file resolve automatically. When unsupported configurations are specified in the config file, the solver will throw a `ConfigError`, displaying a list of supported options by utilizing [`available_names`](@ref)`(AbstractFieldQuantity)`, in which `"kinetic_energy"` has been automatically appended. This mechanism makes the extension of the functionality as an easy, elegant, one-shot task, without the need of any other modifications of the existing code.
 
 The same two-trait pattern (`config_name` + `from_config`) applies to:
 - [`AbstractLimiter`](@ref) (plus `limiter_phi` and `_limiter_eps_param`),
