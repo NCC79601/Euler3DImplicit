@@ -11,7 +11,7 @@ The test suite in `test/runtests.jl` combines static QA checks, serial unit/math
 
 | Suite Module | Verified Scope & Invariants |
 | :--- | :--- |
-| `qa/test_aqua_jet.jl` | `Aqua.test_all`, 100% docstring coverage across all 128 exported symbols, and `JET.@test_opt` type stability across mesh, physics, flux, limiter, ILU(0), Krylov, globalization, and monitor kernels. |
+| `qa/test_aqua_jet.jl` | `Aqua.test_all`, 100% docstring coverage across all 131 exported symbols, and `JET.@test_opt` type stability across mesh, physics, flux, limiter, ILU(0), Krylov, globalization, and monitor kernels. |
 | `config/test_config.jl` | Self-discovery registry (`available_names`/`available_types`), unknown-option `ConfigError` hints, all defaults, `OutputConfig`, `AdjointSolverConfig`, and cyclic composite monitor DAG detection. |
 | `mesh/test_cgns_reader.jl` | STAR-CCM+ HDF5 `.cgns` tetrahedral & boundary triangle extraction and unit scaling. |
 | `mesh/test_periodic.jl` | KDTree translational periodic pairing, `"auto"` pitch detection, and bijection validation. |

@@ -1,3 +1,185 @@
+function _make_adjoint_step_callback(
+        obj_name::AbstractString,
+        t0::Float64,
+        adj_io::Union{Nothing, IOStream},
+        logger::Union{Nothing, SolverLogger},
+        adj_iters::Vector{Float64},
+        adj_rels::Vector{Float64},
+        last_logged_iter::Ref{Int}
+)
+    adj_io === nothing && logger === nothing && return nothing
+    return (it, abs_r, rel_r, ptc_step, cfl_val) -> begin
+        elapsed = time() - t0
+        if adj_io !== nothing
+            println(
+                adj_io,
+                @sprintf("%s,%d,%.12e,%.12e,%d,%.6e,%.4f",
+                    obj_name, it, abs_r, rel_r, ptc_step, cfl_val, elapsed)
+            )
+            flush(adj_io)
+        end
+        if logger !== nothing
+            push!(adj_iters, Float64(it))
+            push!(adj_rels, Float64(rel_r))
+            log_adjoint_iter!(
+                logger, it, abs_r, rel_r, elapsed;
+                ptc_step = ptc_step, cfl = cfl_val
+            )
+            last_logged_iter[] = it
+        end
+    end
+end
+
+function _make_adjoint_iter_callback(
+        obj_name::AbstractString,
+        t0::Float64,
+        tol::Float64,
+        adj_io::Union{Nothing, IOStream},
+        logger::Union{Nothing, SolverLogger},
+        adj_iters::Vector{Float64},
+        adj_rels::Vector{Float64},
+        last_logged_iter::Ref{Int}
+)
+    adj_io === nothing && logger === nothing && return nothing
+    return (it, abs_r, rel_r) -> begin
+        elapsed = time() - t0
+        if adj_io !== nothing
+            println(
+                adj_io,
+                @sprintf("%s,%d,%.12e,%.12e,%d,%.6e,%.4f",
+                    obj_name, it, abs_r, rel_r, 0, Inf, elapsed)
+            )
+            flush(adj_io)
+        end
+        if logger !== nothing
+            push!(adj_iters, Float64(it))
+            push!(adj_rels, Float64(rel_r))
+            if it == 0 || mod(it, 20) == 0 || rel_r <= tol
+                log_adjoint_iter!(logger, it, abs_r, rel_r, elapsed)
+                last_logged_iter[] = it
+            end
+        end
+    end
+end
+
+function _solve_adjoint_objective!(
+        obj_idx::Int,
+        n_objs::Int,
+        obj_pos::Int,
+        U::Matrix{Float64},
+        dmesh::DistributedMesh{Float64},
+        disc::SpatialDiscretization{Float64},
+        ws::ResidualWorkspace{Float64},
+        monitor_mgr::MonitorManager,
+        cfg::SimulationConfig,
+        op_steady::AdjointLinearOperator{Float64},
+        M1_T_base::BlockCSRMatrix{Float64},
+        M1_T::BlockCSRMatrix{Float64},
+        ilu_T::BlockILU0Preconditioner{Float64},
+        Δτ::Vector{Float64},
+        krylov_ws,
+        bc_pack::BCParamPack,
+        dU_obj::Matrix{Float64},
+        rhs_mat::Matrix{Float64},
+        dX::Matrix{Float64},
+        dα_bc::Vector{Float64},
+        adj_io::Union{Nothing, IOStream},
+        logger::Union{Nothing, SolverLogger},
+        freeze_limiter::Bool,
+        comm::MPI.Comm
+)::AdjointObjectiveResult
+    t0 = time()
+    adj_cfg = cfg.solver.adjoint
+    n_owned = disc.n_owned
+    orig_idx = monitor_mgr.topo_order[obj_pos]
+    obj_name = cfg.monitors[orig_idx].name
+    logger !== nothing && log_info!(
+        logger, "Solving discrete adjoint [$(obj_idx)/$(n_objs)]: $(obj_name)..."
+    )
+
+    mons_sub = monitor_mgr.resolved[1:obj_pos]
+    diff_ws = _build_adjoint_diff_workspace(dmesh, disc, mons_sub, obj_pos, cfg)
+    J_val = _compute_objective_dU!(dU_obj, diff_ws.ctx.mons_tuple, obj_pos, U, disc, comm)
+    @inbounds for i in 1:n_owned, q in 1:5
+
+        rhs_mat[q, i] = dU_obj[q, i]
+    end
+
+    logger !== nothing && log_adjoint_header!(logger, obj_name, obj_idx, n_objs)
+    last_logged_iter = Ref(-1)
+    adj_iters = Float64[]
+    adj_rels = Float64[]
+    ψ = zeros(Float64, 5, dmesh.n_local)
+
+    lin_res = if adj_cfg.ptc !== nothing
+        step_cb = _make_adjoint_step_callback(
+            obj_name, t0, adj_io, logger, adj_iters, adj_rels, last_logged_iter
+        )
+        res_ptc = _solve_adjoint_ptc!(
+            view(ψ, :, 1:n_owned), op_steady, rhs_mat, U, disc, ws,
+            M1_T_base, M1_T, ilu_T, Δτ, adj_cfg, krylov_ws, comm;
+            freeze_limiter = freeze_limiter, on_step = step_cb
+        )
+        logger !== nothing && log_adjoint_footer!(logger)
+        res_ptc
+    else
+        iter_cb = _make_adjoint_iter_callback(
+            obj_name, t0, adj_cfg.tolerance, adj_io, logger,
+            adj_iters, adj_rels, last_logged_iter
+        )
+        res_krylov = _solve_right_preconditioned_krylov!(
+            view(ψ, :, 1:n_owned), op_steady, rhs_mat, 1.0,
+            adj_cfg.tolerance, adj_cfg.max_iterations, krylov_ws;
+            on_iter = iter_cb
+        )
+        if logger !== nothing
+            if last_logged_iter[] != res_krylov.n_iters
+                if isempty(adj_iters) || adj_iters[end] != Float64(res_krylov.n_iters)
+                    push!(adj_iters, Float64(res_krylov.n_iters))
+                    push!(adj_rels, Float64(res_krylov.rel_residual))
+                end
+                log_adjoint_iter!(
+                    logger, res_krylov.n_iters, res_krylov.abs_residual,
+                    res_krylov.rel_residual, time() - t0
+                )
+            end
+            log_adjoint_footer!(logger)
+        end
+        res_krylov
+    end
+
+    halo_exchange!(ψ, disc.halo_plan, comm)
+    _compute_total_derivatives!(
+        dX, dα_bc, ψ, U, dmesh, disc, diff_ws, bc_pack, comm;
+        ws = ws, freeze_limiter = freeze_limiter
+    )
+
+    bc_derivs = Tuple{String, Float64, String}[(bc_pack.meta[k].key, dα_bc[k],
+                                                   bc_pack.meta[k].unit)
+                                               for k in eachindex(bc_pack.meta)]
+    dt = time() - t0
+    if logger !== nothing
+        log_info!(
+            logger,
+            @sprintf("Adjoint[%s]: J=%.6e, converged=%s, iters=%d, rel_res=%.3e, wall=%.2fs",
+                obj_name, J_val, string(lin_res.converged), lin_res.n_iters,
+                lin_res.rel_residual, dt)
+        )
+        log_adjoint_plot!(logger, obj_name, adj_iters, adj_rels)
+    end
+    return AdjointObjectiveResult(;
+        name = obj_name,
+        value = J_val,
+        converged = lin_res.converged,
+        n_iters = lin_res.n_iters,
+        rel_residual = lin_res.rel_residual,
+        wall_time_s = dt,
+        ψ = ψ,
+        dJ_dX = copy(dX),
+        bc_derivatives = bc_derivs
+    )
+end
+
 """
     solve_adjoints!(
         U::Matrix{Float64},
@@ -119,122 +301,11 @@ function solve_adjoints!(
         end
 
         for (obj_idx, obj_pos) in enumerate(obj_positions)
-            t0 = time()
-            orig_idx = monitor_mgr.topo_order[obj_pos]
-            obj_name = cfg.monitors[orig_idx].name
-            logger !== nothing && log_info!(
-                logger,
-                "Solving discrete adjoint [$(obj_idx)/$(length(obj_positions))]: $(obj_name)..."
-            )
-            mons_sub = monitor_mgr.resolved[1:obj_pos]
-            diff_ws = _build_adjoint_diff_workspace(dmesh, disc, mons_sub, obj_pos, cfg)
-
-            J_val = _compute_objective_dU!(
-                dU_obj, diff_ws.ctx.mons_tuple, obj_pos, U, disc, comm
-            )
-            @inbounds for i in 1:n_owned, q in 1:5
-
-                rhs_mat[q, i] = dU_obj[q, i]
-            end
-
-            logger !== nothing &&
-                log_adjoint_header!(logger, obj_name, obj_idx, length(obj_positions))
-            last_logged_iter = Ref(-1)
-            adj_iters = Float64[]
-            adj_rels = Float64[]
-            ψ = zeros(Float64, 5, dmesh.n_local)
-            lin_res = if use_ptc
-                step_cb = (adj_io === nothing && logger === nothing) ? nothing :
-                          (it, abs_r, rel_r, ptc_step, cfl_val) -> begin
-                    elapsed = time() - t0
-                    if adj_io !== nothing
-                        println(
-                            adj_io,
-                            @sprintf("%s,%d,%.12e,%.12e,%d,%.6e,%.4f",
-                                obj_name, it, abs_r, rel_r, ptc_step, cfl_val, elapsed)
-                        )
-                        flush(adj_io)
-                    end
-                    if logger !== nothing
-                        push!(adj_iters, Float64(it))
-                        push!(adj_rels, Float64(rel_r))
-                        log_adjoint_iter!(
-                            logger, it, abs_r, rel_r, elapsed;
-                            ptc_step = ptc_step, cfl = cfl_val
-                        )
-                        last_logged_iter[] = it
-                    end
-                end
-                res_ptc = _solve_adjoint_ptc!(
-                    view(ψ, :, 1:n_owned), op_steady, rhs_mat, U, disc, ws,
-                    M1_T_base, M1_T, ilu_T, Δτ, adj_cfg, krylov_ws, comm;
-                    freeze_limiter = freeze_limiter, on_step = step_cb
-                )
-                logger !== nothing && log_adjoint_footer!(logger)
-                res_ptc
-            else
-                iter_cb = (adj_io === nothing && logger === nothing) ? nothing :
-                          (it, abs_r, rel_r) -> begin
-                    elapsed = time() - t0
-                    if adj_io !== nothing
-                        println(
-                            adj_io,
-                            @sprintf("%s,%d,%.12e,%.12e,%d,%.6e,%.4f",
-                                obj_name, it, abs_r, rel_r, 0, Inf, elapsed)
-                        )
-                        flush(adj_io)
-                    end
-                    if logger !== nothing
-                        push!(adj_iters, Float64(it))
-                        push!(adj_rels, Float64(rel_r))
-                        if it == 0 || mod(it, 20) == 0 || rel_r <= adj_cfg.tolerance
-                            log_adjoint_iter!(logger, it, abs_r, rel_r, elapsed)
-                            last_logged_iter[] = it
-                        end
-                    end
-                end
-                res_krylov = _solve_adjoint_krylov!(
-                    view(ψ, :, 1:n_owned), op_steady, rhs_mat,
-                    adj_cfg.tolerance, adj_cfg.max_iterations, krylov_ws;
-                    on_iter = iter_cb
-                )
-                if logger !== nothing
-                    if last_logged_iter[] != res_krylov.n_iters
-                        if isempty(adj_iters) ||
-                           adj_iters[end] != Float64(res_krylov.n_iters)
-                            push!(adj_iters, Float64(res_krylov.n_iters))
-                            push!(adj_rels, Float64(res_krylov.rel_residual))
-                        end
-                        log_adjoint_iter!(
-                            logger, res_krylov.n_iters, res_krylov.abs_residual,
-                            res_krylov.rel_residual, time() - t0
-                        )
-                    end
-                    log_adjoint_footer!(logger)
-                end
-                res_krylov
-            end
-            halo_exchange!(ψ, disc.halo_plan, comm)
-
-            _compute_total_derivatives!(
-                dX, dα_bc, ψ, U, dmesh, disc, diff_ws, bc_pack, comm;
-                ws = ws, freeze_limiter = freeze_limiter
-            )
-
-            bc_derivs = Tuple{String, Float64, String}[(bc_pack.meta[k].key, dα_bc[k],
-                                                           bc_pack.meta[k].unit)
-                                                       for k in eachindex(bc_pack.meta)]
-            dt = time() - t0
-            res = AdjointObjectiveResult(
-                obj_name,
-                J_val,
-                lin_res.converged,
-                lin_res.n_iters,
-                lin_res.rel_residual,
-                dt,
-                ψ,
-                copy(dX),
-                bc_derivs
+            res = _solve_adjoint_objective!(
+                obj_idx, length(obj_positions), obj_pos,
+                U, dmesh, disc, ws, monitor_mgr, cfg,
+                op_steady, M1_T_base, M1_T, ilu_T, Δτ, krylov_ws, bc_pack,
+                dU_obj, rhs_mat, dX, dα_bc, adj_io, logger, freeze_limiter, comm
             )
             push!(results, res)
 
@@ -244,16 +315,6 @@ function solve_adjoints!(
                     dmesh.n_global_dofs, length(obj_positions), results,
                     time() - t_adj_start, query_memory_mib(MPI.COMM_NULL).rss_total_mib
                 )
-            end
-
-            if logger !== nothing
-                log_info!(
-                    logger,
-                    @sprintf("Adjoint[%s]: J=%.6e, converged=%s, iters=%d, rel_res=%.3e, wall=%.2fs",
-                        obj_name, J_val, string(lin_res.converged), lin_res.n_iters,
-                        lin_res.rel_residual, dt)
-                )
-                log_adjoint_plot!(logger, obj_name, adj_iters, adj_rels)
             end
         end
 

@@ -56,21 +56,7 @@ function _build_patch_data(
                 fv = patch_face_vertices(patch, f)
                 a, b, c = fv[1], fv[2], fv[3]
                 (a <= n_owned || b <= n_owned || c <= n_owned) || continue
-
-                d = opp_map[_sorted_tri_key(a, b, c)]
-                d != 0 || error(
-                    "Boundary face ($a, $b, $c) on patch \"$pname\" has no adjacent tet.",
-                )
-                xa = node_coord(raw, a)
-                xb = node_coord(raw, b)
-                xc = node_coord(raw, c)
-                xd = node_coord(raw, d)
-                xf = (xa + xb + xc) / T(3)
-
-                af = T(0.5) * cross(xb - xa, xc - xa)
-                if dot(af, xf - xd) < zero(T)
-                    af = -af
-                end
+                af = _oriented_tri_area(raw, a, b, c, opp_map, pname)
                 push!(fv1, a)
                 push!(fv2, b)
                 push!(fv3, c)

@@ -163,9 +163,9 @@ function _parse_surface_monitor(
     else
         SVector{3, Float64}(0.0, 0.0, 1.0)
     end
-    ks_rho = parse_float(get(dict, "ks_rho", 50.0), "$ctx.ks_rho")
-    adj = parse_bool(get(dict, "adjoint", false), "$ctx.adjoint")
-    out_flag = parse_bool(get(dict, "output", true), "$ctx.output")
+    ks_rho = optional_float(dict, "ks_rho", 50.0, "$ctx.ks_rho")
+    adj = optional_bool(dict, "adjoint", false, "$ctx.adjoint")
+    out_flag = optional_bool(dict, "output", true, "$ctx.output")
     return SurfaceMonitorConfig(name, mtype, field, patch_names, dir, ks_rho, adj, out_flag)
 end
 
@@ -176,9 +176,9 @@ function _parse_volume_monitor(
         ctx::String
 )::VolumeMonitorConfig
     field = _parse_field_quantity(require_key(dict, "field", ctx), "$ctx.field")
-    ks_rho = parse_float(get(dict, "ks_rho", 50.0), "$ctx.ks_rho")
-    adj = parse_bool(get(dict, "adjoint", false), "$ctx.adjoint")
-    out_flag = parse_bool(get(dict, "output", true), "$ctx.output")
+    ks_rho = optional_float(dict, "ks_rho", 50.0, "$ctx.ks_rho")
+    adj = optional_bool(dict, "adjoint", false, "$ctx.adjoint")
+    out_flag = optional_bool(dict, "output", true, "$ctx.output")
     return VolumeMonitorConfig(name, mtype, field, ks_rho, adj, out_flag)
 end
 
@@ -208,14 +208,14 @@ function _parse_composite_monitor(
     else
         Float64[]
     end
-    offset = parse_float(get(dict, "offset", 0.0), "$ctx.offset")
+    offset = optional_float(dict, "offset", 0.0, "$ctx.offset")
     exponent = if mtype == "power"
         parse_float(require_key(dict, "exponent", ctx), "$ctx.exponent")
     else
-        parse_float(get(dict, "exponent", 1.0), "$ctx.exponent")
+        optional_float(dict, "exponent", 1.0, "$ctx.exponent")
     end
-    adj = parse_bool(get(dict, "adjoint", false), "$ctx.adjoint")
-    out_flag = parse_bool(get(dict, "output", true), "$ctx.output")
+    adj = optional_bool(dict, "adjoint", false, "$ctx.adjoint")
+    out_flag = optional_bool(dict, "output", true, "$ctx.output")
     return CompositeMonitorConfig(
         name, mtype, operands, weights, offset, exponent, adj, out_flag
     )
@@ -261,4 +261,119 @@ function parse_monitors(raw_val)::Vector{AbstractMonitorConfig}
         end
     end
     return out
+end
+
+function validate_component(m::SurfaceMonitorConfig, ::AbstractString = "")
+    isempty(m.patch_names) &&
+        throw(ConfigError("Surface monitor \"$(m.name)\" requires non-empty `patch_name`."))
+    if !(m.monitor_type in ("mass_flow", "force")) && m.field === nothing
+        throw(ConfigError("Monitor \"$(m.name)\" of type \"$(m.monitor_type)\" requires `field`."))
+    end
+    if m.monitor_type == "force" && norm(m.direction) <= 0.0
+        throw(ConfigError("Force monitor \"$(m.name)\" requires a non-zero `direction` vector."))
+    end
+    m.ks_rho > 0.0 ||
+        throw(ConfigError("Monitor \"$(m.name)\" `ks_rho` must be > 0."))
+    if m.adjoint && (m.monitor_type in _NONSMOOTH_MONITOR_TYPES)
+        throw(
+            ConfigError(
+            "Monitor \"$(m.name)\" uses non-smooth reduction \"$(m.monitor_type)\" which does not support `adjoint: true` (use `surface_ks_min` or `surface_ks_max` instead).",
+        ),
+        )
+    end
+    return nothing
+end
+
+function validate_component(m::VolumeMonitorConfig, ::AbstractString = "")
+    m.ks_rho > 0.0 ||
+        throw(ConfigError("Monitor \"$(m.name)\" `ks_rho` must be > 0."))
+    if m.adjoint && (m.monitor_type in _NONSMOOTH_MONITOR_TYPES)
+        throw(
+            ConfigError(
+            "Monitor \"$(m.name)\" uses non-smooth reduction \"$(m.monitor_type)\" which does not support `adjoint: true` (use `volume_ks_min` or `volume_ks_max` instead).",
+        ),
+        )
+    end
+    return nothing
+end
+
+function validate_component(m::CompositeMonitorConfig, ::AbstractString = "")
+    if m.monitor_type == "linear_combination"
+        isempty(m.operands) &&
+            throw(ConfigError("Composite monitor \"$(m.name)\" requires at least 1 operand."))
+        length(m.weights) == length(m.operands) ||
+            throw(ConfigError("Composite monitor \"$(m.name)\" `weights` length must match `operands`."))
+    elseif m.monitor_type == "ratio"
+        length(m.operands) == 2 ||
+            throw(ConfigError("Ratio monitor \"$(m.name)\" requires exactly 2 operands (numerator, denominator)."))
+    elseif m.monitor_type == "product"
+        length(m.operands) >= 2 ||
+            throw(ConfigError("Product monitor \"$(m.name)\" requires at least 2 operands."))
+    elseif m.monitor_type == "power"
+        length(m.operands) == 1 ||
+            throw(ConfigError("Power monitor \"$(m.name)\" requires exactly 1 operand."))
+        isfinite(m.exponent) ||
+            throw(ConfigError("Power monitor \"$(m.name)\" `exponent` must be finite."))
+    elseif m.monitor_type == "abs"
+        length(m.operands) == 1 ||
+            throw(ConfigError("Abs monitor \"$(m.name)\" requires exactly 1 operand."))
+    end
+    return nothing
+end
+
+function _has_nonsmooth_dependency(
+        name::String,
+        by_name::Dict{String, AbstractMonitorConfig},
+        cache::Dict{String, Bool},
+        visiting::Set{String}
+)::Bool
+    haskey(cache, name) && return cache[name]
+    if name in visiting
+        throw(ConfigError("Circular dependency detected among composite monitors involving \"$name\"."))
+    end
+    m = by_name[name]
+    res = if m isa CompositeMonitorConfig
+        push!(visiting, name)
+        any_ns = false
+        for op in m.operands
+            haskey(by_name, op) ||
+                throw(ConfigError("Composite monitor \"$name\" references unknown monitor \"$op\"."))
+            if _has_nonsmooth_dependency(op, by_name, cache, visiting)
+                any_ns = true
+            end
+        end
+        delete!(visiting, name)
+        any_ns
+    else
+        m.monitor_type in _NONSMOOTH_MONITOR_TYPES
+    end
+    cache[name] = res
+    return res
+end
+
+function _validate_monitors(monitors::Vector{AbstractMonitorConfig})
+    by_name = Dict{String, AbstractMonitorConfig}()
+    for m in monitors
+        isempty(strip(m.name)) && throw(ConfigError("Monitor name must be non-empty."))
+        if haskey(by_name, m.name)
+            throw(ConfigError("Duplicate monitor name \"$(m.name)\"."))
+        end
+        by_name[m.name] = m
+        validate_component(m, "monitors[$(m.name)]")
+    end
+
+    # Verify acyclic DAG and reject adjoint=true if any transitive dependency is non-smooth.
+    ns_cache = Dict{String, Bool}()
+    visiting = Set{String}()
+    for m in monitors
+        is_ns = _has_nonsmooth_dependency(m.name, by_name, ns_cache, visiting)
+        if m isa CompositeMonitorConfig && m.adjoint && is_ns
+            throw(
+                ConfigError(
+                "Composite monitor \"$(m.name)\" enables `adjoint: true` while depending on a non-smooth min/max monitor (replace min/max dependencies with KS variants).",
+            ),
+            )
+        end
+    end
+    return nothing
 end

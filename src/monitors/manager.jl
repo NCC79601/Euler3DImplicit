@@ -1,3 +1,12 @@
+function _write_atomic(write_fn, path::AbstractString)
+    abs_path = abspath(path)
+    mkpath(dirname(abs_path))
+    tmp = abs_path * ".tmp"
+    open(write_fn, tmp, "w")
+    mv(tmp, abs_path; force = true)
+    return path
+end
+
 """
     MonitorManager
 
@@ -10,15 +19,29 @@ mutable struct MonitorManager
     output_indices::Vector{Int}
     output_names::Vector{String}
     configs::Vector{AbstractMonitorConfig}
-    resolved::Vector{Any}
+    resolved::Vector{AbstractResolvedMonitor}
     topo_order::Vector{Int}
     output_dir::String
     csv_path::String
     interval::Int
     is_root::Bool
-    csv_initialized::Bool
+    csv_io::Union{Nothing, IOStream}
     last_recorded_iter::Int
     history::Vector{Tuple{Int, Vector{Float64}}}
+end
+
+function Base.show(io::IO, mgr::MonitorManager)
+    n_adj = count(m -> m.adjoint, mgr.configs)
+    print(
+        io,
+        "MonitorManager(n_monitors=",
+        length(mgr.names),
+        ", recorded=",
+        length(mgr.history),
+        ", adjoint=",
+        n_adj,
+        ")"
+    )
 end
 
 function MonitorManager(
@@ -43,28 +66,40 @@ function MonitorManager(
         cfg.output.monitor_file,
         cfg.output.monitor_interval,
         is_root,
-        false,
+        nothing,
         -1,
         Tuple{Int, Vector{Float64}}[]
     )
 end
 
+"""
+    close_monitors!(mgr::MonitorManager)
+
+Flush and close any open monitor CSV stream held by `mgr`.
+"""
+function close_monitors!(mgr::MonitorManager)
+    if mgr.csv_io !== nothing
+        close(mgr.csv_io)
+        mgr.csv_io = nothing
+    end
+    return nothing
+end
+
 function _write_monitor_csv_row!(mgr::MonitorManager, iter::Int, vals::Vector{Float64})
     (!mgr.is_root || isempty(mgr.csv_path) || isempty(mgr.output_indices)) && return nothing
-    mkpath(dirname(abspath(mgr.csv_path)))
-    mode = mgr.csv_initialized ? "a" : "w"
-    open(mgr.csv_path, mode) do io
-        if !mgr.csv_initialized
-            println(io, "iter," * join(mgr.output_names, ","))
-            mgr.csv_initialized = true
-        end
-        print(io, iter)
-        for idx in mgr.output_indices
-            print(io, ",", @sprintf("%.12e", vals[idx]))
-        end
-        println(io)
-        flush(io)
+    if mgr.csv_io === nothing
+        mkpath(dirname(abspath(mgr.csv_path)))
+        io = open(mgr.csv_path, "w")
+        println(io, "iter," * join(mgr.output_names, ","))
+        mgr.csv_io = io
     end
+    io = mgr.csv_io
+    print(io, iter)
+    for idx in mgr.output_indices
+        print(io, ",", @sprintf("%.12e", vals[idx]))
+    end
+    println(io)
+    flush(io)
     return nothing
 end
 
@@ -199,10 +234,8 @@ function write_monitor_summary!(
 
     last_iter, vals = mgr.history[end]
     unit_map = _compute_monitor_units(mgr)
-    mkpath(mgr.output_dir)
     path = joinpath(mgr.output_dir, "monitors.yml")
-    tmp = path * ".tmp"
-    open(tmp, "w") do io
+    return _write_atomic(path) do io
         println(io, "case_name: \"$(escape_string(String(case_name)))\"")
         println(io, "status: $(status)")
         println(io, "iteration: $(last_iter)")
@@ -234,6 +267,4 @@ function write_monitor_summary!(
             println(io, "    adjoint: $(m.adjoint)")
         end
     end
-    mv(tmp, path; force = true)
-    return path
 end

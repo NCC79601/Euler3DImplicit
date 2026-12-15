@@ -242,12 +242,11 @@ function _write_solver_meta(
     logger.is_root || return nothing
     isempty(logger.out_cfg.directory) && return nothing
     path = joinpath(logger.out_cfg.directory, "solver_meta.yml")
-    tmp = path * ".tmp"
     iter_v = last_e === nothing ? 0 : last_e.iter
     rel_v = last_e === nothing ? 1.0 : last_e.rel_R
     wall_v = last_e === nothing ? 0.0 : last_e.wall_time_s
     rss_v = last_e === nothing ? 0.0 : last_e.rss_total_mib
-    open(tmp, "w") do io
+    _write_atomic(path) do io
         println(io, "case_name: \"$(escape_string(logger.case_name))\"")
         println(io, "status: $(status)")
         println(io, "n_ranks: $(logger.n_ranks)")
@@ -260,7 +259,6 @@ function _write_solver_meta(
         println(io, @sprintf("wall_time_s: %.4f", wall_v))
         println(io, @sprintf("rss_total_mib: %.2f", rss_v))
     end
-    mv(tmp, path; force = true)
     return nothing
 end
 

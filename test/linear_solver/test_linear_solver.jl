@@ -1,7 +1,8 @@
 using Test
+using Euler3DImplicit.LinearAlgebra: mul!
 using Euler3DImplicit: BlockILU0Preconditioner, CGNS_TETRA_4, CGNS_TRI_3,
                        JFNKLinearOperator, KrylovBicgstabWorkspace, KrylovGmresWorkspace,
-                       MPI, SMatrix, SVector, _solve_right_preconditioned_bicgstab!,
+                       MPI, SMatrix, SVector, _solve_right_preconditioned_krylov!,
                        assemble_jacobian_1st!, block_matvec!, build_block_csr_pattern,
                        build_local_distributed_mesh, compute_forcing_term, compute_jvp!,
                        compute_local_timestep!, compute_residual_1st!,
@@ -121,6 +122,9 @@ end
             end
         end
         w_mat = block_matvec!(zeros(Float64, length(v)), M1, v_ras)
+        w_mul = mul!(zeros(Float64, length(v)), M1, v_ras)
+        @test w_mul == w_mat
+        @test occursin("BlockCSRMatrix{Float64}(", sprint(show, M1))
         w_jvp_ras = compute_jvp!(zeros(Float64, length(v)), op1, v_ras; apply_prec = false)
         @test maximum(abs, w_mat - w_jvp_ras) < 1.0e-12
 
@@ -331,11 +335,12 @@ end
         # Verify right-preconditioned BiCGSTAB helper matches GMRES solution
         bicg_ws = KrylovBicgstabWorkspace(op_prec)
         ΔU_bicg = zeros(Float64, 5, disc.n_owned)
-        res_bicg = _solve_right_preconditioned_bicgstab!(
+        res_bicg = _solve_right_preconditioned_krylov!(
             ΔU_bicg, op_prec, R2, -1.0, 1.0e-8, 200, bicg_ws
         )
         @test res_bicg.converged
         @test res_bicg.rel_residual < 1.0e-7
+        @test occursin("LinearSolveResult(", sprint(show, res_bicg))
         @test norm(vec(ΔU_bicg) - vec(ΔU_prec)) / norm(vec(ΔU_prec)) < 1.0e-6
 
         # Verify unpreconditioned residual ‖A ΔU + R₂‖ / ‖R₂‖ directly

@@ -1,61 +1,3 @@
-"""
-    _solve_adjoint_krylov!(
-        ψ_owned::AbstractMatrix{T},
-        op::AdjointLinearOperator{T},
-        rhs_mat::AbstractMatrix{T},
-        rtol::Float64,
-        max_iterations::Int,
-        krylov_ws;
-        on_iter = nothing,
-    ) -> LinearSolveResult
-
-Solve `(V/Δτ + (∂R/∂U)ᵀ) ψ = rhs_mat` using the shared right-preconditioned Krylov
-GMRES or BiCGSTAB driver and transposed `BlockILU0` preconditioning.
-"""
-function _solve_adjoint_krylov!(
-        ψ_owned::AbstractMatrix{T},
-        op::AdjointLinearOperator{T},
-        rhs_mat::AbstractMatrix{T},
-        rtol::Float64,
-        max_iterations::Int,
-        krylov_ws::KrylovGmresWorkspace{T};
-        on_iter = nothing
-)::LinearSolveResult where {T <: AbstractFloat}
-    return _solve_right_preconditioned_gmres!(
-        ψ_owned, op, rhs_mat, one(T), rtol, max_iterations, krylov_ws;
-        on_iter = on_iter
-    )
-end
-
-function _solve_adjoint_krylov!(
-        ψ_owned::AbstractMatrix{T},
-        op::AdjointLinearOperator{T},
-        rhs_mat::AbstractMatrix{T},
-        rtol::Float64,
-        max_iterations::Int,
-        krylov_ws::KrylovBicgstabWorkspace{T};
-        on_iter = nothing
-)::LinearSolveResult where {T <: AbstractFloat}
-    return _solve_right_preconditioned_bicgstab!(
-        ψ_owned, op, rhs_mat, one(T), rtol, max_iterations, krylov_ws;
-        on_iter = on_iter
-    )
-end
-
-function _solve_adjoint_gmres!(
-        ψ_owned::AbstractMatrix{T},
-        op::AdjointLinearOperator{T},
-        rhs_mat::AbstractMatrix{T},
-        adj_cfg::AdjointSolverConfig,
-        krylov_ws;
-        on_iter = nothing
-)::LinearSolveResult where {T <: AbstractFloat}
-    return _solve_adjoint_krylov!(
-        ψ_owned, op, rhs_mat, adj_cfg.tolerance, adj_cfg.max_iterations, krylov_ws;
-        on_iter = on_iter
-    )
-end
-
 function _add_diagonal_time_term!(
         M_T::BlockCSRMatrix{T},
         M_T_base::BlockCSRMatrix{T},
@@ -166,8 +108,8 @@ function _solve_adjoint_ptc!(
                     max(adj_cfg.ptc_inner_rtol, kelley_floor)
         inner_rtol = clamp(raw_inner, adj_cfg.tolerance * 0.1, 0.5)
 
-        lin_step = _solve_adjoint_krylov!(
-            Δψ_owned, op_ptc, r_adj_mat, inner_rtol, adj_cfg.max_iterations, krylov_ws
+        lin_step = _solve_right_preconditioned_krylov!(
+            Δψ_owned, op_ptc, r_adj_mat, 1.0, inner_rtol, adj_cfg.max_iterations, krylov_ws
         )
         total_iters += lin_step.n_iters
         total_evals += lin_step.matvec_evals

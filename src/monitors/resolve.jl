@@ -53,7 +53,7 @@ end
         disc::SpatialDiscretization{T},
         cfg::SimulationConfig,
         comm::MPI.Comm = MPI.COMM_NULL,
-    ) -> Tuple{Vector{Any}, Vector{Int}}
+    ) -> Tuple{Vector{AbstractResolvedMonitor}, Vector{Int}}
 
 Resolve all configured monitors into topologically ordered evaluators and return
 `(resolved, topo_order)` where `topo_order[k]` is the index in `cfg.monitors`.
@@ -65,7 +65,7 @@ function resolve_monitors(
         comm::MPI.Comm = MPI.COMM_NULL
 ) where {T <: AbstractFloat}
     monitors = cfg.monitors
-    isempty(monitors) && return Any[], Int[]
+    isempty(monitors) && return AbstractResolvedMonitor[], Int[]
 
     topo_order = _topological_monitor_order(monitors)
     topo_pos_by_name = Dict{String, Int}()
@@ -74,7 +74,7 @@ function resolve_monitors(
     end
 
     opp_map = _build_boundary_face_opposite_map(dmesh.raw_mesh)
-    resolved = Vector{Any}(undef, length(monitors))
+    resolved = Vector{AbstractResolvedMonitor}(undef, length(monitors))
     phys_bcs = cfg.physics.boundary_conditions
 
     for (k, orig_idx) in enumerate(topo_order)

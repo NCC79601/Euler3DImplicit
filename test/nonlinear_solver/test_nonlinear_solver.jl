@@ -2,7 +2,7 @@ using Test
 using Euler3DImplicit: MPI, SVector, YAML, _compute_positivity_step_limit,
                        _compute_ptc_and_steady_norms, _polynomial_backtrack_step,
                        _should_rebuild_preconditioner, check_state_positivity,
-                       check_state_update, compute_eq_ref_scales, compute_residual_norms,
+                       compute_eq_ref_scales, compute_residual_norms,
                        initial_cfl, line_search!, query_memory_mib,
                        render_braille_adjoint_plot, render_braille_residual_plot,
                        shrink_cfl, update_cfl
@@ -12,7 +12,10 @@ isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
 
 @testset "Nonlinear Solver: PTC, Globalization, Logger & Steady Solve" begin
     @testset "Switched Evolution Relaxation (SER) & Step-Size CFL Coupling" begin
-        ptc = SwitchedEvolutionRelaxationConfig(0.5, 0.1, 1.0e6, 1.0, 0.5, 10.0)
+        ptc = SwitchedEvolutionRelaxationConfig(;
+            cfl_init = 0.5, cfl_min = 0.1, cfl_max = 1.0e6,
+            β = 1.0, shrink_on_failure = 0.5, max_growth_factor = 10.0
+        )
         @test initial_cfl(ptc) ≈ 0.5
         @test update_cfl(ptc, 1.0, 0.5, 1.0; α = 1.0, α_init = 1.0) ≈ 2.0
         @test update_cfl(ptc, 2.0, 1.0e-5, 1.0; α = 1.0, α_init = 1.0) ≈ 20.0
@@ -26,7 +29,11 @@ isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
         @test shrink_cfl(ptc, 0.15) ≈ 0.1
 
         # Constrained-PTC min_growth_factor on accepted full steps (α == α_init)
-        ptc_ramp = SwitchedEvolutionRelaxationConfig(0.5, 0.1, 1.0e6, 1.0, 0.5, 10.0, 1.4)
+        ptc_ramp = SwitchedEvolutionRelaxationConfig(;
+            cfl_init = 0.5, cfl_min = 0.1, cfl_max = 1.0e6,
+            β = 1.0, shrink_on_failure = 0.5, max_growth_factor = 10.0,
+            min_growth_factor = 1.4
+        )
         @test update_cfl(ptc_ramp, 10.0, 1.0, 1.0; α = 1.0, α_init = 1.0) ≈ 14.0
         @test update_cfl(ptc_ramp, 10.0, 0.5, 1.0; α = 1.0, α_init = 1.0) ≈ 20.0
         @test update_cfl(ptc_ramp, 10.0, 0.5, 1.0; α = 0.4, α_init = 1.0) ≈ 10.0
@@ -77,7 +84,9 @@ isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
         @test _polynomial_backtrack_step(0.5, NaN, 1.0, -2.0, 0.1, 0.5) === nothing
 
         # BacktrackingLineSearchConfig fields (removed mu_rise, cfl_ref, nonmonotone_window)
-        ls_cfg = BacktrackingLineSearchConfig(1.0, 1.0e-4, 0.5, 10)
+        ls_cfg = BacktrackingLineSearchConfig(;
+            α_init = 1.0, α_min = 1.0e-4, shrink = 0.5, max_steps = 10
+        )
         @test ls_cfg.c1 == 1.0e-4 && ls_cfg.max_rel_change == 0.5
         @test !hasfield(BacktrackingLineSearchConfig, :μ_rise)
         @test !hasfield(BacktrackingLineSearchConfig, :cfl_ref)
@@ -171,13 +180,11 @@ isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
             Vector(primitive_to_conservative(SVector(0.8, 0.0, 0.1, 0.0, 0.7), gas))
         )
         @test check_state_positivity(U_ok, 2, gas, MPI.COMM_NULL)
-        @test check_state_update(U_ok, U_ok, 2, gas, 0.5, MPI.COMM_NULL)
 
         U_drop = copy(U_ok)
         U_drop[1, 1] = 0.4 * U_ok[1, 1]
         U_drop[5, 1] = 0.4 * U_ok[5, 1]
         @test check_state_positivity(U_drop, 2, gas, MPI.COMM_NULL)
-        @test !check_state_update(U_drop, U_ok, 2, gas, 0.5, MPI.COMM_NULL)
     end
 
     @testset "Preconditioner Lagging Policy & Logger Telemetry" begin
@@ -186,40 +193,33 @@ isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
         r_bad = LinearSolveResult(false, 100, 1.0e-1, 1.0e-1, 100)
 
         lag_fix = FixedIntervalLagging(5)
-        @test _should_rebuild_preconditioner(lag_fix, 1, 0, 0.5, 0.5, r_ok, 10, 1000, false)
-        @test !_should_rebuild_preconditioner(
-            lag_fix, 3, 1, 0.7, 0.5, r_ok, 10, 1000, false)
-        @test !_should_rebuild_preconditioner(
-            lag_fix, 3, 1, 2.0, 0.5, r_deg, 10, 1000, false)
-        @test _should_rebuild_preconditioner(lag_fix, 6, 1, 0.7, 0.5, r_ok, 10, 1000, false)
-        @test _should_rebuild_preconditioner(
-            lag_fix, 3, 1, 0.7, 0.5, r_bad, 10, 1000, false)
-        @test _should_rebuild_preconditioner(lag_fix, 3, 1, 0.7, 0.5, r_ok, 10, 1000, true)
-        @test _should_rebuild_preconditioner(
-            NoLagging(), 3, 1, 0.6, 0.5, r_ok, 10, 1000, false)
+        @test _should_rebuild_preconditioner(lag_fix, 1, 0, 0.5, 0.5, r_ok, 10, false)
+        @test !_should_rebuild_preconditioner(lag_fix, 3, 1, 0.7, 0.5, r_ok, 10, false)
+        @test !_should_rebuild_preconditioner(lag_fix, 3, 1, 2.0, 0.5, r_deg, 10, false)
+        @test _should_rebuild_preconditioner(lag_fix, 6, 1, 0.7, 0.5, r_ok, 10, false)
+        @test _should_rebuild_preconditioner(lag_fix, 3, 1, 0.7, 0.5, r_bad, 10, false)
+        @test _should_rebuild_preconditioner(lag_fix, 3, 1, 0.7, 0.5, r_ok, 10, true)
+        @test _should_rebuild_preconditioner(NoLagging(), 3, 1, 0.6, 0.5, r_ok, 10, false)
 
         lag_adp = AdaptiveLagging(10, 1.5, 40, 2.0)
-        @test !_should_rebuild_preconditioner(
-            lag_adp, 3, 1, 0.7, 0.5, r_ok, 10, 1000, false)
-        @test _should_rebuild_preconditioner(
-            lag_adp, 3, 1, 0.7, 0.5, r_deg, 10, 1000, false)
-        @test _should_rebuild_preconditioner(
-            lag_adp, 11, 1, 0.7, 0.5, r_ok, 10, 1000, false)
-        @test _should_rebuild_preconditioner(lag_adp, 3, 1, 1.1, 0.5, r_ok, 10, 1000, false)
-        @test _should_rebuild_preconditioner(
-            lag_adp, 3, 1, 0.6, 0.5, r_bad, 10, 1000, false)
+        @test !_should_rebuild_preconditioner(lag_adp, 3, 1, 0.7, 0.5, r_ok, 10, false)
+        @test _should_rebuild_preconditioner(lag_adp, 3, 1, 0.7, 0.5, r_deg, 10, false)
+        @test _should_rebuild_preconditioner(lag_adp, 11, 1, 0.7, 0.5, r_ok, 10, false)
+        @test _should_rebuild_preconditioner(lag_adp, 3, 1, 1.1, 0.5, r_ok, 10, false)
+        @test _should_rebuild_preconditioner(lag_adp, 3, 1, 0.6, 0.5, r_bad, 10, false)
 
         base_cfg = load_config(BUMP_FLOW_CONFIG)
         mktempdir() do tmp
-            out_cfg = OutputConfig(
-                tmp,
-                "test_case",
-                false,
-                joinpath(tmp, "solver.log"),
-                joinpath(tmp, "solver_history.csv"),
-                1,
-                2,
-                true
+            out_cfg = OutputConfig(;
+                directory = tmp,
+                vtk_prefix = "test_case",
+                write_vtk = false,
+                log_file = joinpath(tmp, "solver.log"),
+                history_file = joinpath(tmp, "solver_history.csv"),
+                monitor_file = joinpath(tmp, "monitor_history.csv"),
+                print_interval = 1,
+                header_interval = 2,
+                terminal_plot = true
             )
             test_cfg = SimulationConfig(
                 base_cfg.metadata, base_cfg.mesh, base_cfg.physics, base_cfg.solver, out_cfg
@@ -229,31 +229,49 @@ isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
             eq0 = SVector(1.0, 0.5, 0.2, 0.1, 2.0)
             mem = query_memory_mib(MPI.COMM_NULL)
             @test mem.rss_max_mib > 0.0
-            e0 = NonlinearHistoryEntry(
-                0, 0.5, 1.0, 1.0, eq0, ones(SVector{5, Float64}),
-                0.0, 0, 0, false, false, 0.01, 0.0,
-                mem.rss_max_mib, mem.rss_total_mib, mem.heap_total_mib
+            e0 = NonlinearHistoryEntry(;
+                iter = 0, cfl = 0.5, norm_R = 1.0, rel_R = 1.0,
+                eq_norms = eq0, eq_rel = ones(SVector{5, Float64}),
+                α = 0.0, gmres_iters = 0, jvp_evals = 0,
+                pc_rebuilt = false, limiter_frozen = false,
+                wall_time_s = 0.01, step_time_s = 0.0,
+                rss_max_mib = mem.rss_max_mib, rss_total_mib = mem.rss_total_mib,
+                heap_total_mib = mem.heap_total_mib
             )
-            e1 = NonlinearHistoryEntry(
-                1, 0.5, 0.1, 0.1, 0.1 .* eq0, 0.1 .* ones(SVector{5, Float64}),
-                1.0, 5, 6, true, false, 0.05, 0.04,
-                mem.rss_max_mib, mem.rss_total_mib, mem.heap_total_mib
+            e1 = NonlinearHistoryEntry(;
+                iter = 1, cfl = 0.5, norm_R = 0.1, rel_R = 0.1,
+                eq_norms = 0.1 .* eq0, eq_rel = 0.1 .* ones(SVector{5, Float64}),
+                α = 1.0, gmres_iters = 5, jvp_evals = 6,
+                pc_rebuilt = true, limiter_frozen = false,
+                wall_time_s = 0.05, step_time_s = 0.04,
+                rss_max_mib = mem.rss_max_mib, rss_total_mib = mem.rss_total_mib,
+                heap_total_mib = mem.heap_total_mib
             )
-            e2 = NonlinearHistoryEntry(
-                2, 5.0, 1.0e-11, 1.0e-11, 1.0e-11 .* eq0,
-                1.0e-11 .* ones(SVector{5, Float64}), 1.0, 8, 9, true, true, 0.09, 0.04,
-                mem.rss_max_mib, mem.rss_total_mib, mem.heap_total_mib
+            e2 = NonlinearHistoryEntry(;
+                iter = 2, cfl = 5.0, norm_R = 1.0e-11, rel_R = 1.0e-11,
+                eq_norms = 1.0e-11 .* eq0, eq_rel = 1.0e-11 .* ones(SVector{5, Float64}),
+                α = 1.0, gmres_iters = 8, jvp_evals = 9,
+                pc_rebuilt = true, limiter_frozen = true,
+                wall_time_s = 0.09, step_time_s = 0.04,
+                rss_max_mib = mem.rss_max_mib, rss_total_mib = mem.rss_total_mib,
+                heap_total_mib = mem.heap_total_mib
             )
             Euler3DImplicit.log_step!(logger, e0)
             Euler3DImplicit.log_step!(logger, e1)
             Euler3DImplicit.log_step!(logger, e2)
             Euler3DImplicit.log_info!(logger, "Stage info test message")
             Euler3DImplicit.log_warn!(logger, "Stage warn test message")
-            res = NonlinearSolveResult(
-                true, 2, 5.0, 1.0, eq0, 1.0e-11, 1.0e-11,
-                1.0e-11 .* eq0, 13, 15, 2, 0.09, mem.rss_max_mib, mem.rss_total_mib, [
-                    e0, e1, e2]
+            res = NonlinearSolveResult(;
+                converged = true, n_iters = 2, final_cfl = 5.0,
+                norm_R0 = 1.0, eq_ref_scales = eq0,
+                final_norm_R = 1.0e-11, final_rel_R = 1.0e-11,
+                final_eq_norms = 1.0e-11 .* eq0,
+                total_gmres_iters = 13, total_jvp_evals = 15,
+                total_pc_rebuilds = 2, wall_time_s = 0.09,
+                peak_rss_max_mib = mem.rss_max_mib, peak_rss_total_mib = mem.rss_total_mib,
+                history = [e0, e1, e2]
             )
+            @test occursin("NonlinearSolveResult(", sprint(show, res))
             Euler3DImplicit.finalize_logger!(logger, res)
             close_logger!(logger)
 
@@ -310,15 +328,16 @@ isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
         end
 
         mktempdir() do tmp_div
-            out_div = OutputConfig(
-                tmp_div,
-                "div_case",
-                false,
-                joinpath(tmp_div, "solver.log"),
-                joinpath(tmp_div, "solver_history.csv"),
-                1,
-                50,
-                false
+            out_div = OutputConfig(;
+                directory = tmp_div,
+                vtk_prefix = "div_case",
+                write_vtk = false,
+                log_file = joinpath(tmp_div, "solver.log"),
+                history_file = joinpath(tmp_div, "solver_history.csv"),
+                monitor_file = joinpath(tmp_div, "monitor_history.csv"),
+                print_interval = 1,
+                header_interval = 50,
+                terminal_plot = false
             )
             cfg_div = SimulationConfig(
                 base_cfg.metadata, base_cfg.mesh, base_cfg.physics, base_cfg.solver, out_div
@@ -327,16 +346,27 @@ isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
             Euler3DImplicit.log_header!(logger_div, 1, 100)
             eq0 = SVector(1.0, 0.5, 0.2, 0.1, 2.0)
             mem = query_memory_mib(MPI.COMM_NULL)
-            ediv = NonlinearHistoryEntry(
-                1, 0.5, 2.0e3, 2.0e3, 2.0e3 .* eq0, 2.0e3 .* ones(SVector{5, Float64}),
-                1.0, 3, 3, true, false, 0.02, 0.02,
-                mem.rss_max_mib, mem.rss_total_mib, mem.heap_total_mib
+            ediv = NonlinearHistoryEntry(;
+                iter = 1, cfl = 0.5, norm_R = 2.0e3, rel_R = 2.0e3,
+                eq_norms = 2.0e3 .* eq0, eq_rel = 2.0e3 .* ones(SVector{5, Float64}),
+                α = 1.0, gmres_iters = 3, jvp_evals = 3,
+                pc_rebuilt = true, limiter_frozen = false,
+                wall_time_s = 0.02, step_time_s = 0.02,
+                rss_max_mib = mem.rss_max_mib, rss_total_mib = mem.rss_total_mib,
+                heap_total_mib = mem.heap_total_mib
             )
             Euler3DImplicit.log_step!(logger_div, ediv)
-            res_div = NonlinearSolveResult(
-                false, 1, 0.5, 1.0, eq0, 2.0e3, 2.0e3, 2.0e3 .* eq0,
-                3, 3, 1, 0.02, mem.rss_max_mib, mem.rss_total_mib, [ediv],
-                :diverged, "Relative residual exceeded divergence threshold"
+            res_div = NonlinearSolveResult(;
+                converged = false, n_iters = 1, final_cfl = 0.5,
+                norm_R0 = 1.0, eq_ref_scales = eq0,
+                final_norm_R = 2.0e3, final_rel_R = 2.0e3,
+                final_eq_norms = 2.0e3 .* eq0,
+                total_gmres_iters = 3, total_jvp_evals = 3,
+                total_pc_rebuilds = 1, wall_time_s = 0.02,
+                peak_rss_max_mib = mem.rss_max_mib, peak_rss_total_mib = mem.rss_total_mib,
+                history = [ediv],
+                status = :diverged,
+                termination_reason = "Relative residual exceeded divergence threshold"
             )
             Euler3DImplicit.finalize_logger!(logger_div, res_div)
             close_logger!(logger_div)
@@ -379,7 +409,9 @@ isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
             ΔU_bad[1, 1] = -10.0 * sim.U[1, 1]
             Δτ_bad = fill(1.0, sim.disc.n_owned)
             ws = ResidualWorkspace(sim.dmesh)
-            ls_bad = BacktrackingLineSearchConfig(1.0, 0.4, 0.5, 3)
+            ls_bad = BacktrackingLineSearchConfig(;
+                α_init = 1.0, α_min = 0.4, shrink = 0.5, max_steps = 3
+            )
             ls_out = line_search!(
                 U_try, R_try, sim.U, ΔU_bad, Δτ_bad, sim.disc, ws,
                 res.final_norm_R, ls_bad

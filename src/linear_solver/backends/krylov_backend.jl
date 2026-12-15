@@ -1,7 +1,7 @@
 """
     LinearSolveResult
 
-Diagnostic summary returned by `solve_linear_system!`.
+Diagnostic summary returned by `solve_linear_system!` and `_solve_right_preconditioned_krylov!`.
 """
 struct LinearSolveResult
     converged::Bool
@@ -11,66 +11,26 @@ struct LinearSolveResult
     matvec_evals::Int
 end
 
-"""
-    compute_forcing_term(
-        crit::AbstractConvergenceCriterion,
-        norm_R::Float64,
-        norm_R_prev::Float64,
-        η_prev::Float64;
-        nl_abs_tol::Float64 = 0.0,
-    ) -> Float64
-
-Compute the inexact-Newton Krylov relative tolerance `η_k` from `crit` following
-Eisenstat & Walker (1996, Choice 2) and Kelley (2003, p. 63), including the
-final-iteration oversolving floor `0.5 * nl_abs_tol / norm_R`.
-"""
-function compute_forcing_term(
-        crit::ConstRelativeResidualDrop,
-        ::Float64,
-        ::Float64,
-        ::Float64;
-        nl_abs_tol::Float64 = 0.0
-)::Float64
-    return crit.value
-end
-
-function compute_forcing_term(
-        crit::EisenstatWalkerCriterion,
-        norm_R::Float64,
-        norm_R_prev::Float64,
-        η_prev::Float64;
-        nl_abs_tol::Float64 = 0.0
-)::Float64
-    η_safe = if norm_R_prev <= 0.0 || !isfinite(norm_R_prev) || η_prev <= 0.0
-        crit.η_init
-    else
-        η_raw = crit.γ_ew * (norm_R / norm_R_prev)^crit.α_ew
-        # Eisenstat-Walker Choice 2 safeguard preventing overly sharp forcing drops.
-        η_guard = crit.γ_ew * η_prev^crit.α_ew
-        η_cand = η_guard > 0.1 ? max(η_raw, η_guard) : η_raw
-        min(crit.η_max, η_cand)
-    end
-    # Kelley (2003, p. 63) final-iteration floor to prevent oversolving near convergence.
-    η_floor = (nl_abs_tol > 0.0 && norm_R > 0.0 && isfinite(norm_R)) ?
-              0.5 * nl_abs_tol / norm_R : crit.η_min
-    return min(crit.η_max, max(η_safe, max(η_floor, crit.η_min)))
-end
-
-function compute_forcing_term(
-        crit::AbstractConvergenceCriterion,
-        ::Float64,
-        ::Float64,
-        ::Float64;
-        nl_abs_tol::Float64 = 0.0
-)::Float64
-    error("Linear convergence criterion $(typeof(crit)) is not implemented yet.")
+function Base.show(io::IO, r::LinearSolveResult)
+    print(
+        io,
+        "LinearSolveResult(converged=",
+        r.converged,
+        ", iters=",
+        r.n_iters,
+        ", rel_res=",
+        @sprintf("%.2e", r.rel_residual),
+        ", evals=",
+        r.matvec_evals,
+        ")"
+    )
 end
 
 """
     KrylovGmresWorkspace{T<:AbstractFloat, WS}
 
-Reusable linear-solver buffer and `Krylov.GmresWorkspace` allocated once per steady solve
-to eliminate repeated multi-megabyte allocations and cross-rank GC pauses.
+Reusable linear-solver buffer and `Krylov.GmresWorkspace` allocated once per steady or
+adjoint solve to eliminate repeated allocations and cross-rank GC pauses.
 """
 struct KrylovGmresWorkspace{T <: AbstractFloat, WS}
     b::MPIVector{T}
@@ -163,88 +123,74 @@ end
     return sol_mat
 end
 
-function _solve_right_preconditioned_gmres!(
-        sol_mat::AbstractMatrix{T},
+@inline function _run_krylov_solver!(
+        ws::KrylovGmresWorkspace{T},
         op,
-        rhs_mat::AbstractMatrix{T},
-        rhs_sign::T,
-        rtol::Float64,
+        b::MPIVector{T},
+        rtol::T,
         max_iters::Int,
-        ws::KrylovGmresWorkspace{T};
-        on_iter = nothing
-)::LinearSolveResult where {T <: AbstractFloat}
-    n_owned = op.disc.n_owned
-    b = ws.b
-    gmres_ws = ws.gmres_ws
-    b_norm = _pack_rhs_vector!(b, rhs_mat, rhs_sign, n_owned)
-    on_iter !== nothing && on_iter(0, b_norm, b_norm == 0.0 ? 0.0 : 1.0)
-    if b_norm == 0.0
-        fill!(sol_mat, zero(T))
-        return LinearSolveResult(true, 0, 0.0, 0.0, 0)
-    end
-
-    op.eval_count[] = 0
-    if on_iter === nothing
+        cb
+) where {T <: AbstractFloat}
+    if cb === nothing
         Krylov.gmres!(
-            gmres_ws,
-            op,
-            b;
-            restart = true,
-            rtol = T(rtol),
-            atol = zero(T),
-            itmax = max_iters,
-            history = true
+            ws.gmres_ws, op, b;
+            restart = true, rtol = rtol, atol = zero(T), itmax = max_iters, history = true
         )
     else
-        cb = w -> begin
-            res_hist = w.stats.residuals
-            if length(res_hist) > 1
-                it = length(res_hist) - 1
-                abs_r = Float64(res_hist[end])
-                on_iter(it, abs_r, abs_r / b_norm)
-            end
-            return false
-        end
         Krylov.gmres!(
-            gmres_ws,
-            op,
-            b;
-            restart = true,
-            rtol = T(rtol),
-            atol = zero(T),
-            itmax = max_iters,
-            history = true,
+            ws.gmres_ws, op, b;
+            restart = true, rtol = rtol, atol = zero(T), itmax = max_iters, history = true,
             callback = cb
         )
     end
-
-    _unroll_right_precond!(sol_mat, op, gmres_ws.x.data, n_owned)
-
-    stats = gmres_ws.stats
-    abs_res = isempty(stats.residuals) ? b_norm : Float64(stats.residuals[end])
-    rel_res = abs_res / b_norm
-    return LinearSolveResult(
-        stats.solved,
-        stats.niter,
-        rel_res,
-        abs_res,
-        op.eval_count[]
-    )
+    return ws.gmres_ws
 end
 
-function _solve_right_preconditioned_bicgstab!(
+@inline function _run_krylov_solver!(
+        ws::KrylovBicgstabWorkspace{T},
+        op,
+        b::MPIVector{T},
+        rtol::T,
+        max_iters::Int,
+        cb
+) where {T <: AbstractFloat}
+    if cb === nothing
+        Krylov.bicgstab!(
+            ws.bicgstab_ws, op, b;
+            rtol = rtol, atol = zero(T), itmax = max_iters, history = true
+        )
+    else
+        Krylov.bicgstab!(
+            ws.bicgstab_ws, op, b;
+            rtol = rtol, atol = zero(T), itmax = max_iters, history = true,
+            callback = cb
+        )
+    end
+    return ws.bicgstab_ws
+end
+
+"""
+    _solve_right_preconditioned_krylov!(
+        sol_mat, op, rhs_mat, rhs_sign, rtol, max_iters, ws;
+        on_iter = nothing,
+    ) -> LinearSolveResult
+
+Unified right-preconditioned Krylov driver dispatching GMRES or BiCGSTAB on workspace `ws`
+(`KrylovGmresWorkspace` or `KrylovBicgstabWorkspace`), shared by both primal and discrete
+adjoint linear solves.
+"""
+function _solve_right_preconditioned_krylov!(
         sol_mat::AbstractMatrix{T},
         op,
         rhs_mat::AbstractMatrix{T},
         rhs_sign::T,
         rtol::Float64,
         max_iters::Int,
-        ws::KrylovBicgstabWorkspace{T};
+        ws::Union{KrylovGmresWorkspace{T}, KrylovBicgstabWorkspace{T}};
         on_iter = nothing
 )::LinearSolveResult where {T <: AbstractFloat}
     n_owned = op.disc.n_owned
     b = ws.b
-    bicgstab_ws = ws.bicgstab_ws
     b_norm = _pack_rhs_vector!(b, rhs_mat, rhs_sign, n_owned)
     on_iter !== nothing && on_iter(0, b_norm, b_norm == 0.0 ? 0.0 : 1.0)
     if b_norm == 0.0
@@ -253,18 +199,10 @@ function _solve_right_preconditioned_bicgstab!(
     end
 
     op.eval_count[] = 0
-    if on_iter === nothing
-        Krylov.bicgstab!(
-            bicgstab_ws,
-            op,
-            b;
-            rtol = T(rtol),
-            atol = zero(T),
-            itmax = max_iters,
-            history = true
-        )
+    cb = if on_iter === nothing
+        nothing
     else
-        cb = w -> begin
+        w -> begin
             res_hist = w.stats.residuals
             if length(res_hist) > 1
                 it = length(res_hist) - 1
@@ -273,21 +211,12 @@ function _solve_right_preconditioned_bicgstab!(
             end
             return false
         end
-        Krylov.bicgstab!(
-            bicgstab_ws,
-            op,
-            b;
-            rtol = T(rtol),
-            atol = zero(T),
-            itmax = max_iters,
-            history = true,
-            callback = cb
-        )
     end
 
-    _unroll_right_precond!(sol_mat, op, bicgstab_ws.x.data, n_owned)
+    solver_ws = _run_krylov_solver!(ws, op, b, T(rtol), max_iters, cb)
+    _unroll_right_precond!(sol_mat, op, solver_ws.x.data, n_owned)
 
-    stats = bicgstab_ws.stats
+    stats = solver_ws.stats
     abs_res = isempty(stats.residuals) ? b_norm : Float64(stats.residuals[end])
     rel_res = abs_res / b_norm
     return LinearSolveResult(
@@ -332,14 +261,12 @@ function _solve_linear_backend!(
     prec_cfg.ras_overlap == 0 ||
         error("RAS overlap=$(prec_cfg.ras_overlap) is not implemented yet (use 0).")
 
-    if solver_upper == "BICGSTAB"
-        ws = lin_ws isa KrylovBicgstabWorkspace{T} ? lin_ws : KrylovBicgstabWorkspace(op)
-        return _solve_right_preconditioned_bicgstab!(
-            ΔU, op, R, -one(T), tol, lin.max_iterations, ws
-        )
+    ws = if solver_upper == "BICGSTAB"
+        lin_ws isa KrylovBicgstabWorkspace{T} ? lin_ws : KrylovBicgstabWorkspace(op)
+    else
+        lin_ws isa KrylovGmresWorkspace{T} ? lin_ws : KrylovGmresWorkspace(op, lin)
     end
-    ws = lin_ws isa KrylovGmresWorkspace{T} ? lin_ws : KrylovGmresWorkspace(op, lin)
-    return _solve_right_preconditioned_gmres!(
+    return _solve_right_preconditioned_krylov!(
         ΔU, op, R, -one(T), tol, lin.max_iterations, ws
     )
 end

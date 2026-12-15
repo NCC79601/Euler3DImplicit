@@ -259,7 +259,7 @@ end
 function _build_adjoint_diff_workspace(
         dmesh::DistributedMesh{T},
         disc::SpatialDiscretization{T},
-        mons_sub::Vector{Any},
+        mons_sub::AbstractVector{<:AbstractResolvedMonitor},
         obj_topo_idx::Int,
         cfg::SimulationConfig
 )::AdjointDiffWorkspace{T} where {T}
@@ -270,26 +270,13 @@ function _build_adjoint_diff_workspace(
         copy(disc.geom.edge_normals),
         [copy(pn) for pn in disc.geom.patch_normals]
     )
-    bc_pdatas = BoundaryPatchData{T}[BoundaryPatchData{T}(
-                                         pair[1].name, pair[1].owned_nodes,
-                                         copy(pair[1].owned_normals),
-                                         pair[1].face_v1, pair[1].face_v2, pair[1].face_v3,
-                                         copy(pair[1].face_areas)
-                                     )
-                                     for pair in disc.bcs]
+    bc_pdatas = BoundaryPatchData{T}[_clone_patch_data(pair[1]) for pair in disc.bcs]
     mon_pdatas = BoundaryPatchData{T}[]
     mon_map_idx = zeros(Int, length(mons_sub))
     bc_match_idx = zeros(Int, length(mons_sub))
     for (k, rmon) in enumerate(mons_sub)
         if rmon isa ResolvedSurfaceMonitor
-            pd = rmon.pdata
-            push!(
-                mon_pdatas,
-                BoundaryPatchData{T}(
-                    pd.name, pd.owned_nodes, copy(pd.owned_normals),
-                    pd.face_v1, pd.face_v2, pd.face_v3, copy(pd.face_areas)
-                )
-            )
+            push!(mon_pdatas, _clone_patch_data(rmon.pdata))
             mon_map_idx[k] = length(mon_pdatas)
             if rmon.bc_pdata !== nothing
                 for (bi, pair) in enumerate(disc.bcs)

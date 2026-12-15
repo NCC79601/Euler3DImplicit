@@ -13,6 +13,21 @@ struct BlockCSRMatrix{T <: AbstractFloat}
     blocks::Vector{SMatrix{5, 5, T, 25}}
 end
 
+function Base.show(io::IO, A::BlockCSRMatrix{T}) where {T}
+    print(
+        io,
+        "BlockCSRMatrix{",
+        T,
+        "}(n_blocks=",
+        A.n_blocks,
+        ", nnz_blocks=",
+        length(A.blocks),
+        ", dofs=",
+        5 * A.n_blocks,
+        ")"
+    )
+end
+
 """
     build_block_csr_pattern(topo::DualTopology, n_owned::Int) -> BlockCSRMatrix{Float64}
 
@@ -122,6 +137,14 @@ function block_matvec!(
         _block_vec_store!(y, i, yi)
     end
     return y
+end
+
+function LinearAlgebra.mul!(
+        y::AbstractVector{T},
+        A::BlockCSRMatrix{T},
+        x::AbstractVector{T}
+) where {T}
+    return block_matvec!(y, A, x)
 end
 
 """

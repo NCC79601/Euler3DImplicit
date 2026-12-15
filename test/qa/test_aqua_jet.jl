@@ -2,12 +2,12 @@ using Test
 using Aqua
 using JET
 using Euler3DImplicit: BlockILU0Preconditioner, CGNS_TETRA_4, CGNS_TRI_3, MPIVector,
-                       SMatrix, SVector, block_matvec!, build_block_csr_pattern,
-                       cell_vertices, check_state_positivity, check_state_update,
+                       SMatrix, SVector, WLSQOperators, block_matvec!,
+                       build_block_csr_pattern, cell_vertices, check_state_positivity,
                        compute_eq_ref_scales, compute_forcing_term, compute_gcl_residuals,
-                       compute_median_dual, compute_residual_norms, convective_flux,
-                       factorize!, ldiv!, node_coord, patch_face_vertices, shrink_cfl,
-                       update_cfl
+                       compute_gradients!, compute_median_dual, compute_residual_norms,
+                       convective_flux, factorize!, ldiv!, node_coord,
+                       patch_face_vertices, shrink_cfl, update_cfl
 
 @testset "Package Hygiene & Static Analysis (Aqua & JET)" begin
     @testset "Aqua.test_all" begin
@@ -96,8 +96,22 @@ using Euler3DImplicit: BlockILU0Preconditioner, CGNS_TETRA_4, CGNS_TRI_3, MPIVec
         JET.@test_opt Euler3DImplicit.Krylov.kdot(length(v_tiny), mv_a, mv_b)
         JET.@test_opt Euler3DImplicit.Krylov.kaxpy!(length(v_tiny), 2.0, mv_a, mv_b)
 
+        # WLSQ gradient kernel type stability (Sprint 11 Decision 4)
+        wlsq_tiny = WLSQOperators{Float64}(
+            4,
+            [1, 4, 7, 10, 13],
+            [2, 3, 4, 1, 3, 4, 1, 2, 4, 1, 2, 3],
+            zeros(Float64, 3, 12)
+        )
+        W_tiny = ones(Float64, 5, 4)
+        ∇W_tiny = zeros(Float64, 3, 5, 4)
+        JET.@test_opt compute_gradients!(∇W_tiny, W_tiny, wlsq_tiny)
+
         # Sprint 5 & 9 hot kernels: SER CFL, polynomial backtracking, analytical positivity & norms
-        ptc_cfg = SwitchedEvolutionRelaxationConfig(0.5, 0.1, 1.0e6, 1.0, 0.5, 10.0)
+        ptc_cfg = SwitchedEvolutionRelaxationConfig(;
+            cfl_init = 0.5, cfl_min = 0.1, cfl_max = 1.0e6,
+            β = 1.0, shrink_on_failure = 0.5, max_growth_factor = 10.0
+        )
         JET.@test_opt update_cfl(ptc_cfg, 1.0, 0.5, 1.0)
         JET.@test_opt shrink_cfl(ptc_cfg, 1.0)
         JET.@test_opt Euler3DImplicit._polynomial_backtrack_step(
@@ -106,8 +120,6 @@ using Euler3DImplicit: BlockILU0Preconditioner, CGNS_TETRA_4, CGNS_TRI_3, MPIVec
         U_pos = repeat(Vector(primitive_to_conservative(W, gas)), 1, 1)
         ΔU_pos = zeros(Float64, 5, 1)
         JET.@test_opt check_state_positivity(U_pos, 1, gas, Euler3DImplicit.MPI.COMM_NULL)
-        JET.@test_opt check_state_update(
-            U_pos, U_pos, 1, gas, 0.5, Euler3DImplicit.MPI.COMM_NULL)
         JET.@test_opt Euler3DImplicit._compute_positivity_step_limit(
             U_pos, ΔU_pos, 1, gas, 0.5, 1.0, Euler3DImplicit.MPI.COMM_NULL)
         JET.@test_opt Euler3DImplicit._compute_ptc_and_steady_norms(

@@ -470,5 +470,12 @@ Euler3DImplicit.field_unit(::TestCustomKineticField) = "J/kg"
                 @test ex_cfg isa SimulationConfig
             end
         end
+
+        @test occursin("SimulationConfig(", sprint(show, base_cfg))
+        @test validate_component(base_cfg.output) === nothing
+        @test_throws ConfigError validate_component(OutputConfig(; print_interval = 0))
+        @test_throws ConfigError validate_component(
+            SwitchedEvolutionRelaxationConfig(; cfl_init = -1.0)
+        )
     end
 end

@@ -5,7 +5,7 @@ Solved discrete adjoint state and total derivative result for a single objective
 using the implicit-function formulation `(∂R/∂U)ᵀ ψ = (∂J/∂U)ᵀ` and
 `dJ/dx = ∂J/∂x - ψᵀ ∂R/∂x`.
 """
-struct AdjointObjectiveResult
+Base.@kwdef struct AdjointObjectiveResult
     name::String
     value::Float64
     converged::Bool
@@ -15,6 +15,17 @@ struct AdjointObjectiveResult
     ψ::Matrix{Float64}
     dJ_dX::Matrix{Float64}
     bc_derivatives::Vector{Tuple{String, Float64, String}}
+end
+
+function Base.show(io::IO, r::AdjointObjectiveResult)
+    print(
+        io,
+        "AdjointObjectiveResult(\"", r.name, "\", J=", @sprintf("%.6e", r.value),
+        ", converged=", r.converged, ", iters=", r.n_iters,
+        ", rel_res=", @sprintf("%.3e", r.rel_residual),
+        ", wall=", @sprintf("%.2fs", r.wall_time_s), ")"
+    )
+    return nothing
 end
 
 """
@@ -134,6 +145,18 @@ struct AdjointDiffWorkspace{T <: AbstractFloat, MT <: Tuple}
     act::AdjointActiveBuffers{T}
     dact::AdjointActiveBuffers{T}
     ctx::AdjointDerivativeContext{MT}
+end
+
+function _clone_patch_data(
+        pd::BoundaryPatchData{T};
+        zero_arrays::Bool = false
+)::BoundaryPatchData{T} where {T}
+    owned_normals = zero_arrays ? zeros(T, size(pd.owned_normals)) : copy(pd.owned_normals)
+    face_areas = zero_arrays ? zeros(T, size(pd.face_areas)) : copy(pd.face_areas)
+    return BoundaryPatchData{T}(
+        pd.name, pd.owned_nodes, owned_normals,
+        pd.face_v1, pd.face_v2, pd.face_v3, face_areas
+    )
 end
 
 function _zero_active_buffers!(buf::AdjointActiveBuffers{T}) where {T}

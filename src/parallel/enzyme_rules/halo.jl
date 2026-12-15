@@ -23,7 +23,7 @@ function EnzymeRules.forward(
         config::EnzymeRules.FwdConfig,
         ::Const{typeof(halo_exchange!)},
         ::Type{<:EnzymeRules.Annotation},
-        data::Const{<:AbstractMatrix{T}},
+        data::Const{<:Union{AbstractMatrix{T}, AbstractVector{T}}},
         plan::Const{HaloPlan},
         comm::Const{MPI.Comm}
 ) where {T}
@@ -35,7 +35,7 @@ function EnzymeRules.forward(
         config::EnzymeRules.FwdConfig,
         ::Const{typeof(halo_exchange!)},
         ::Type{<:EnzymeRules.Annotation},
-        data::Duplicated{<:AbstractMatrix{T}},
+        data::Duplicated{<:Union{AbstractMatrix{T}, AbstractVector{T}}},
         plan::Const{HaloPlan},
         comm::Const{MPI.Comm}
 ) where {T}
@@ -48,45 +48,7 @@ function EnzymeRules.forward(
         config::EnzymeRules.FwdConfig,
         ::Const{typeof(halo_exchange!)},
         ::Type{<:EnzymeRules.Annotation},
-        data::BatchDuplicated{<:AbstractMatrix{T}, W},
-        plan::Const{HaloPlan},
-        comm::Const{MPI.Comm}
-) where {T, W}
-    res = halo_exchange!(data.val, plan.val, comm.val)
-    dres = map(d -> halo_exchange!(d, plan.val, comm.val), data.dval)
-    return _pack_forward_return(config, res, dres)
-end
-
-function EnzymeRules.forward(
-        config::EnzymeRules.FwdConfig,
-        ::Const{typeof(halo_exchange!)},
-        ::Type{<:EnzymeRules.Annotation},
-        data::Const{<:AbstractVector{T}},
-        plan::Const{HaloPlan},
-        comm::Const{MPI.Comm}
-) where {T}
-    res = halo_exchange!(data.val, plan.val, comm.val)
-    return _pack_forward_primal_only(config, res)
-end
-
-function EnzymeRules.forward(
-        config::EnzymeRules.FwdConfig,
-        ::Const{typeof(halo_exchange!)},
-        ::Type{<:EnzymeRules.Annotation},
-        data::Duplicated{<:AbstractVector{T}},
-        plan::Const{HaloPlan},
-        comm::Const{MPI.Comm}
-) where {T}
-    res = halo_exchange!(data.val, plan.val, comm.val)
-    dres = halo_exchange!(data.dval, plan.val, comm.val)
-    return _pack_forward_return(config, res, dres)
-end
-
-function EnzymeRules.forward(
-        config::EnzymeRules.FwdConfig,
-        ::Const{typeof(halo_exchange!)},
-        ::Type{<:EnzymeRules.Annotation},
-        data::BatchDuplicated{<:AbstractVector{T}, W},
+        data::BatchDuplicated{<:Union{AbstractMatrix{T}, AbstractVector{T}}, W},
         plan::Const{HaloPlan},
         comm::Const{MPI.Comm}
 ) where {T, W}

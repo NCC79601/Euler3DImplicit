@@ -148,3 +148,46 @@ function MeshConfig(dict::AbstractDict; base_dir::AbstractString = pwd())
     end
     return MeshConfig(zones, interfaces)
 end
+
+_validate_interface(::AbstractInterfaceConfig, ::AbstractSet{String}) = nothing
+
+function _validate_interface(
+        iface::TranslationalPeriodicConfig, zone_names::AbstractSet{String}
+)
+    if !(iface.side_a.zone in zone_names)
+        throw(
+            ConfigError(
+            "Periodic interface \"$(iface.name)\" references unknown zone \"$(iface.side_a.zone)\".",
+        ),
+        )
+    end
+    if !(iface.side_b.zone in zone_names)
+        throw(
+            ConfigError(
+            "Periodic interface \"$(iface.name)\" references unknown zone \"$(iface.side_b.zone)\".",
+        ),
+        )
+    end
+    if isempty(iface.side_a.patch_names) || isempty(iface.side_b.patch_names)
+        throw(
+            ConfigError(
+            "Periodic interface \"$(iface.name)\" must specify non-empty patch lists on both sides.",
+        ),
+        )
+    end
+    return nothing
+end
+
+function validate_component(mesh::MeshConfig, ::AbstractString = "")
+    zone_names = Set{String}()
+    for z in mesh.zones
+        if z.name in zone_names
+            throw(ConfigError("Duplicate mesh zone name \"$(z.name)\"."))
+        end
+        push!(zone_names, z.name)
+    end
+    for iface in mesh.interfaces
+        _validate_interface(iface, zone_names)
+    end
+    return nothing
+end

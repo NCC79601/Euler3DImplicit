@@ -71,6 +71,7 @@ end
             ops = build_wlsq_operators(dmesh, geom_nd, cfg_g)
             ∇W = zeros(Float64, 3, 5, dmesh.n_local)
             compute_gradients!(∇W, W, ops)
+            @test (@allocated compute_gradients!(∇W, W, ops)) == 0
             max_err = 0.0
             for i in 1:(dmesh.n_owned), q in 1:5
 
@@ -125,6 +126,7 @@ end
         cfg_fs = SimulationConfig(cfg.metadata, cfg.mesh, phys_fs, cfg.solver)
 
         disc = build_spatial_discretization(dmesh, cfg_fs)
+        @test occursin("SpatialDiscretization{Float64}(", sprint(show, disc))
         ws = ResidualWorkspace(dmesh)
         U = Matrix{Float64}(undef, 5, dmesh.n_local)
         initialize_flow!(U, cfg_fs, disc)

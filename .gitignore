@@ -10,6 +10,7 @@ AGENTS.md
 notebooks/
 outputs/
 examples/*/output/
+test/resources/*/output/
 docs/build/
 docs/Manifest.toml
 lcov.info

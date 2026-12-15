@@ -44,6 +44,26 @@ Return the number of unique undirected internal dual edges.
     return (a, b, c)
 end
 
+@inline function _oriented_tri_area(
+        mesh::RawMesh{T},
+        a::Int,
+        b::Int,
+        c::Int,
+        opp_map::Dict{NTuple{3, Int}, Int},
+        pname::AbstractString
+)::SVector{3, T} where {T}
+    d = opp_map[_sorted_tri_key(a, b, c)]
+    d != 0 ||
+        error("Boundary face ($a, $b, $c) on patch \"$pname\" has no adjacent tet.")
+    xa = node_coord(mesh, a)
+    xb = node_coord(mesh, b)
+    xc = node_coord(mesh, c)
+    xd = node_coord(mesh, d)
+    xf = (xa + xb + xc) / T(3)
+    af = T(0.5) * cross(xb - xa, xc - xa)
+    return dot(af, xf - xd) < zero(T) ? -af : af
+end
+
 @inline function _edge_key(a::Int, b::Int)::Tuple{Int, Int}
     return a < b ? (a, b) : (b, a)
 end
@@ -235,20 +255,7 @@ function compute_median_dual(mesh::RawMesh{T}) where {T <: AbstractFloat}
         for f in 1:n_faces(patch)
             fv = patch_face_vertices(patch, f)
             a, b, c3 = fv[1], fv[2], fv[3]
-            d = opp_map[_sorted_tri_key(a, b, c3)]
-            d != 0 ||
-                error("Boundary face ($a, $b, $c3) on patch \"$pname\" has no adjacent tet.")
-            xa = node_coord(mesh, a)
-            xb = node_coord(mesh, b)
-            xc = node_coord(mesh, c3)
-            xd = node_coord(mesh, d)
-            xf = (xa + xb + xc) / T(3)
-
-            af = T(0.5) * cross(xb - xa, xc - xa)
-            if dot(af, xf - xd) < zero(T)
-                af = -af
-            end
-            af_third = af / T(3)
+            af_third = _oriented_tri_area(mesh, a, b, c3, opp_map, pname) / T(3)
             for v in (a, b, c3)
                 k = local_idx[v]
                 pnorm[1, k] += af_third[1]

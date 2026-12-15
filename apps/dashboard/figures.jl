@@ -1,5 +1,6 @@
 function _series_traces(
         selected_runs,
+        run_data,
         run_labels,
         series_keys,
         scale_mode,
@@ -17,7 +18,7 @@ function _series_traces(
     adj_traces = Any[]
 
     for (r_idx, rdir) in enumerate(selected_runs)
-        d = load_run_data(rdir)
+        d = run_data[rdir]
         cols = d.cols
         iters = get(cols, "iter", Float64[])
         isempty(iters) && continue
@@ -193,7 +194,7 @@ function _series_traces(
             title = isempty(adj_traces) ?
                     "Adjoint Convergence (no adjoint_history.csv data)" :
                     "Adjoint Convergence",
-            xaxis = (title = "Adjoint GMRES Iteration",),
+            xaxis = (title = "Adjoint Krylov Iteration",),
             yaxis = (title = "Relative Residual", type = y_axis, exponentformat = "e",
                 autorange = true),
             hovermode = "x unified",
@@ -204,10 +205,10 @@ function _series_traces(
     return res_fig, cfl_fig, gmres_fig, mem_fig, mon_fig, adj_fig
 end
 
-function _adjoint_summary_rows(selected_runs, run_labels)
+function _adjoint_summary_rows(selected_runs, run_data, run_labels)
     rows = Any[]
     for rdir in selected_runs
-        d = load_run_data(rdir)
+        d = run_data[rdir]
         adj_h = d.adj_hist
         isempty(adj_h.objectives) && continue
         rname = get(run_labels, rdir, rdir)
@@ -232,10 +233,10 @@ function _adjoint_summary_rows(selected_runs, run_labels)
     return rows
 end
 
-function _summary_rows(selected_runs, run_labels)
+function _summary_rows(selected_runs, run_data, run_labels)
     rows = Any[]
     for rdir in selected_runs
-        d = load_run_data(rdir)
+        d = run_data[rdir]
         cols = d.cols
         iters = get(cols, "iter", Float64[])
         isempty(iters) && continue

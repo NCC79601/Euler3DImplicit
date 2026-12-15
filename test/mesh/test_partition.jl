@@ -1,5 +1,5 @@
 using Test
-using Euler3DImplicit: build_local_distributed_mesh, compute_gcl_residuals,
+using Euler3DImplicit: MPI, build_local_distributed_mesh, compute_gcl_residuals,
                        compute_median_dual, extract_partition_submeshes,
                        match_periodic_interfaces, n_edges, partition_mesh
 
@@ -67,6 +67,14 @@ isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
                 owned_vol_sum += sum(@view dmesh.geom.volumes[1:(dmesh.n_owned)])
                 @test all(>(0.0), @view dmesh.geom.volumes[1:(dmesh.n_owned)])
                 @test dmesh.n_active_edges <= n_edges(dmesh.topo)
+                if np == 1 && p == 1
+                    @test occursin("DistributedMesh{Float64}(", sprint(show, dmesh))
+                    @test occursin("HaloPlan(", sprint(show, dmesh.halo_plan))
+                    U_halo = zeros(Float64, 5, dmesh.n_local)
+                    halo_exchange!(U_halo, dmesh.halo_plan, MPI.COMM_NULL)
+                    @test (@allocated halo_exchange!(
+                        U_halo, dmesh.halo_plan, MPI.COMM_NULL)) == 0
+                end
             end
             @test abs(owned_vol_sum - total_serial_vol) / total_serial_vol < 1.0e-14
         end

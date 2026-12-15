@@ -5,80 +5,54 @@ Linear solver, optional Adjoint-PTC continuation, and output settings for discre
 solves (triggered automatically whenever one or more configured monitors specify
 `adjoint: true`).
 """
-struct AdjointSolverConfig{PTC <: Union{Nothing, AbstractPTCConfig}}
-    solver::String
-    restart::Int
-    max_iterations::Int
-    tolerance::Float64
-    export_vtk::Bool
-    vtk_prefix::String
-    derivative_file::String
-    ptc::PTC
-    ptc_max_steps::Int
-    ptc_inner_rtol::Float64
+Base.@kwdef struct AdjointSolverConfig{PTC <: Union{Nothing, AbstractPTCConfig}}
+    solver::String = "GMRES"
+    restart::Int = 100
+    max_iterations::Int = 500
+    tolerance::Float64 = 1.0e-10
+    export_vtk::Bool = true
+    vtk_prefix::String = ""
+    derivative_file::String = "adjoint_derivatives"
+    ptc::PTC = nothing
+    ptc_max_steps::Int = 50
+    ptc_inner_rtol::Float64 = 1.0e-2
 end
 
 function _adjoint_ptc_from_cfl(cfl::Float64)
     isfinite(cfl) || return nothing
-    return SwitchedEvolutionRelaxationConfig(
-        cfl, min(1.0, cfl), 1.0e12, 1.0, 0.5, 10.0
-    )
-end
-
-function AdjointSolverConfig()
-    return AdjointSolverConfig(
-        "GMRES", 100, 500, 1.0e-10, true, "", "adjoint_derivatives", nothing, 50, 1.0e-2
-    )
-end
-
-function AdjointSolverConfig(
-        restart::Int,
-        max_iterations::Int,
-        tolerance::Float64,
-        export_vtk::Bool,
-        vtk_prefix::String,
-        derivative_file::String,
-        ptc_cfl::Float64
-)
-    return AdjointSolverConfig(
-        "GMRES",
-        restart,
-        max_iterations,
-        tolerance,
-        export_vtk,
-        vtk_prefix,
-        derivative_file,
-        _adjoint_ptc_from_cfl(ptc_cfl),
-        50,
-        1.0e-2
+    return SwitchedEvolutionRelaxationConfig(;
+        cfl_init = cfl,
+        cfl_min = min(1.0, cfl),
+        cfl_max = 1.0e12
     )
 end
 
 function AdjointSolverConfig(dict::AbstractDict)
-    solver = String(strip(String(get(dict, "solver", "GMRES"))))
-    restart = parse_int(get(dict, "restart", 100), "solver.adjoint.restart")
-    max_iter = parse_int(get(dict, "max_iterations", 500), "solver.adjoint.max_iterations")
-    tol = parse_float(get(dict, "tolerance", 1.0e-10), "solver.adjoint.tolerance")
-    export_vtk = parse_bool(get(dict, "export_vtk", true), "solver.adjoint.export_vtk")
-    vtk_prefix = String(strip(String(get(dict, "vtk_prefix", ""))))
-    deriv_file = String(strip(String(get(dict, "derivative_file", "adjoint_derivatives"))))
-    ptc_max_steps = parse_int(
-        get(dict, "ptc_max_steps", 50), "solver.adjoint.ptc_max_steps"
+    solver = optional_string(dict, "solver", "GMRES")
+    restart = optional_int(dict, "restart", 100, "solver.adjoint.restart")
+    max_iter = optional_int(dict, "max_iterations", 500, "solver.adjoint.max_iterations")
+    tol = optional_float(dict, "tolerance", 1.0e-10, "solver.adjoint.tolerance")
+    export_vtk = optional_bool(dict, "export_vtk", true, "solver.adjoint.export_vtk")
+    vtk_prefix = optional_string(dict, "vtk_prefix", "")
+    deriv_file = optional_string(dict, "derivative_file", "adjoint_derivatives")
+    ptc_max_steps = optional_int(
+        dict, "ptc_max_steps", 50, "solver.adjoint.ptc_max_steps"
     )
-    ptc_inner_rtol = parse_float(
-        get(dict, "ptc_inner_rtol", 1.0e-2), "solver.adjoint.ptc_inner_rtol"
+    ptc_inner_rtol = optional_float(
+        dict, "ptc_inner_rtol", 1.0e-2, "solver.adjoint.ptc_inner_rtol"
     )
 
     raw_ptc = get(dict, "ptc", nothing)
     ptc = if raw_ptc !== nothing
         raw_ptc isa AbstractDict ||
             throw(ConfigError("`solver.adjoint.ptc` must be a mapping."))
-        pmethod = String(get(raw_ptc, "method", "switched_evolution_relaxation"))
+        pmethod = optional_string(raw_ptc, "method", "switched_evolution_relaxation")
         parse_component(
             AbstractPTCConfig,
             pmethod,
             raw_ptc;
-            field = "solver.adjoint.ptc.method"
+            field = "solver.adjoint.ptc.method",
+            ctx = "solver.adjoint.ptc"
         )
     elseif haskey(dict, "ptc_cfl")
         raw_cfl = dict["ptc_cfl"]
@@ -100,4 +74,25 @@ function AdjointSolverConfig(dict::AbstractDict)
         ptc_max_steps,
         ptc_inner_rtol
     )
+end
+
+function validate_component(adj::AdjointSolverConfig, ::AbstractString = "")
+    uppercase(adj.solver) in ("GMRES", "BICGSTAB") ||
+        throw(
+            ConfigError(
+            "`solver.adjoint.solver` must be \"GMRES\" or \"BiCGSTAB\", got \"$(adj.solver)\".",
+        ),
+        )
+    adj.restart >= 1 || throw(ConfigError("`solver.adjoint.restart` must be >= 1."))
+    adj.max_iterations >= 1 ||
+        throw(ConfigError("`solver.adjoint.max_iterations` must be >= 1."))
+    adj.tolerance > 0.0 || throw(ConfigError("`solver.adjoint.tolerance` must be > 0."))
+    adj.ptc_max_steps >= 1 ||
+        throw(ConfigError("`solver.adjoint.ptc_max_steps` must be >= 1."))
+    0.0 < adj.ptc_inner_rtol < 1.0 ||
+        throw(ConfigError("`solver.adjoint.ptc_inner_rtol` must be in (0, 1)."))
+    if adj.ptc !== nothing
+        validate_component(adj.ptc, "solver.adjoint.ptc")
+    end
+    return nothing
 end

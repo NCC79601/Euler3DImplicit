@@ -25,6 +25,14 @@ Construct an instance of concrete component type `T` from a parsed YAML mapping 
 function from_config end
 
 """
+    validate_component(component, context::AbstractString = "")
+
+Validate a concrete configuration component, throwing `ConfigError` on invalid values.
+Components without extra constraints inherit the no-op fallback.
+"""
+validate_component(::Any, ::AbstractString = "") = nothing
+
+"""
     available_types(::Type{A}) -> Vector{Type}
 
 Recursively discover all non-abstract subtypes of `A` that implement `config_name`.
@@ -156,6 +164,69 @@ function parse_bool(val, field::AbstractString)::Bool
         low == "false" && return false
     end
     throw(ConfigError("Expected a boolean for `$field`, got $(repr(val))."))
+end
+
+"""
+    optional_float(dict::AbstractDict, key::AbstractString, default::Float64, field::AbstractString) -> Float64
+
+Fetch optional `key` from `dict`, parsing it as `Float64` if present and non-`nothing`,
+otherwise returning `default`.
+"""
+function optional_float(
+        dict::AbstractDict,
+        key::AbstractString,
+        default::Float64,
+        field::AbstractString
+)::Float64
+    val = get(dict, key, nothing)
+    return val === nothing ? default : parse_float(val, field)
+end
+
+"""
+    optional_int(dict::AbstractDict, key::AbstractString, default::Int, field::AbstractString) -> Int
+
+Fetch optional `key` from `dict`, parsing it as `Int` if present and non-`nothing`,
+otherwise returning `default`.
+"""
+function optional_int(
+        dict::AbstractDict,
+        key::AbstractString,
+        default::Int,
+        field::AbstractString
+)::Int
+    val = get(dict, key, nothing)
+    return val === nothing ? default : parse_int(val, field)
+end
+
+"""
+    optional_bool(dict::AbstractDict, key::AbstractString, default::Bool, field::AbstractString) -> Bool
+
+Fetch optional `key` from `dict`, parsing it as `Bool` if present and non-`nothing`,
+otherwise returning `default`.
+"""
+function optional_bool(
+        dict::AbstractDict,
+        key::AbstractString,
+        default::Bool,
+        field::AbstractString
+)::Bool
+    val = get(dict, key, nothing)
+    return val === nothing ? default : parse_bool(val, field)
+end
+
+"""
+    optional_string(dict::AbstractDict, key::AbstractString, default::AbstractString) -> String
+
+Fetch optional `key` from `dict` as a stripped `String` if present and non-`nothing`,
+otherwise returning `String(default)`.
+"""
+function optional_string(
+        dict::AbstractDict,
+        key::AbstractString,
+        default::AbstractString
+)::String
+    val = get(dict, key, nothing)
+    return val === nothing ? String(default) : String(strip(String(val)))
 end
 
 """

@@ -127,12 +127,10 @@ function _write_adjoint_meta(
         rss_total_mib::Float64
 )
     isempty(out_dir) && return nothing
-    mkpath(out_dir)
     path = joinpath(out_dir, "adjoint_meta.yml")
-    tmp = path * ".tmp"
     n_conv = count(r -> r.converged, results)
     tot_gmres = sum(r.n_iters for r in results; init = 0)
-    open(tmp, "w") do io
+    return _write_atomic(path) do io
         println(io, "case_name: \"$(escape_string(String(case_name)))\"")
         println(io, "status: $(status)")
         println(io, "n_ranks: $(n_ranks)")
@@ -155,6 +153,4 @@ function _write_adjoint_meta(
             end
         end
     end
-    mv(tmp, path; force = true)
-    return path
 end
