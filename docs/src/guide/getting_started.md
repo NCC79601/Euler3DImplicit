@@ -40,6 +40,24 @@ julia --project=. scripts/run.jl <config.yml> [--np N] [--output-dir DIR]
 - When `N > 1`, the launcher automatically spawns `mpiexec -n N` with `OPENBLAS_NUM_THREADS=1` and `OMP_NUM_THREADS=1` to avoid thread oversubscription across MPI ranks.
 - `--output-dir DIR` redirects all logs, CSVs, YAML summaries, and VTK files without editing the YAML file.
 
+## Running on SLURM Clusters (`scripts/run_slurm.sh`)
+
+For single-node MPI runs managed by SLURM, [`scripts/run_slurm.sh`](https://github.com/NCC79601/Euler3DImplicit/blob/main/scripts/run_slurm.sh) wraps `scripts/run.jl` with single-threaded BLAS/OpenMP/Julia settings and `HYDRA_BOOTSTRAP=fork` for `MPI.jl`'s bundled `MPICH_jll`:
+
+```bash
+# Default output directory: <dirname(config.yml)>/output (auto-created if absent)
+sbatch -p <partition> -n 8 scripts/run_slurm.sh examples/bump_channel_flow/bump_channel_flow_config.yml
+
+# Custom output directory (positional or via --output-dir)
+sbatch -p <partition> -n 10 -t 00:30:00 scripts/run_slurm.sh \
+    examples/bump_channel_flow_refine/bump_channel_flow_refine_config.yml \
+    --output-dir outputs/refine_run
+```
+
+- `<config.yml>` is required; invalid or missing arguments abort immediately with usage instructions.
+- Solver output directories do not need to exist beforehand (they are created automatically). However, if you override SLURM's own log path with `sbatch -o <dir>/...`, SLURM requires `<dir>` to exist prior to submission.
+- Multi-node allocations (`--nodes > 1`) are rejected because bundled `MPICH_jll` fork bootstrap targets single-node runs.
+
 ## Bundled Examples
 
 ### 1. Transonic Bump-in-Channel Flow (`bump_channel_flow`)
