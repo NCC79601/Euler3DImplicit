@@ -1,6 +1,6 @@
 # [Public API](@id public_api)
 
-All 128 exported symbols of `Euler3DImplicit` (plus the module docstring) are documented below and verified against `checkdocs = :exports`.
+All 131 exported symbols of `Euler3DImplicit` (plus the module docstring) are documented below and verified against `checkdocs = :exports`.
 
 ## Module Overview
 
@@ -83,6 +83,7 @@ available_types
 available_names
 load_config
 validate_config
+validate_component
 ```
 
 ## Monitors & Built-in Field Quantities
@@ -103,11 +104,13 @@ VelocityYField
 VelocityZField
 VelocityMagField
 NormalVelocityField
+AbstractResolvedMonitor
 MonitorManager
 evaluate_field
 field_reference_scale
 field_unit
 latest_monitor_values
+close_monitors!
 ```
 
 ## Mesh, Parallel & Discretization Types

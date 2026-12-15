@@ -41,24 +41,32 @@ function _make_mpi_adjoint_cfg(
         ConstRelativeResidualDrop(1.0e-12),
         nl.max_iterations
     )
-    adj_cfg = AdjointSolverConfig(100, 500, 1.0e-11, true, "", "adjoint_derivatives", Inf)
+    adj_cfg = AdjointSolverConfig(;
+        restart = 100,
+        max_iterations = 500,
+        tolerance = 1.0e-11,
+        export_vtk = true,
+        vtk_prefix = "",
+        derivative_file = "adjoint_derivatives",
+        ptc = nothing
+    )
     solver_new = SolverConfig(
         base_cfg.solver.parallel,
         base_cfg.solver.linear_solver,
         nl_new,
         adj_cfg
     )
-    out_new = OutputConfig(
-        String(out_dir),
-        "bump_mpi_adj",
-        false,
-        base_cfg.output.log_file,
-        base_cfg.output.history_file,
-        base_cfg.output.monitor_file,
-        base_cfg.output.print_interval,
-        base_cfg.output.monitor_interval,
-        base_cfg.output.header_interval,
-        false
+    out_new = OutputConfig(;
+        directory = String(out_dir),
+        vtk_prefix = "bump_mpi_adj",
+        write_vtk = false,
+        log_file = base_cfg.output.log_file,
+        history_file = base_cfg.output.history_file,
+        monitor_file = base_cfg.output.monitor_file,
+        print_interval = base_cfg.output.print_interval,
+        monitor_interval = base_cfg.output.monitor_interval,
+        header_interval = base_cfg.output.header_interval,
+        terminal_plot = false
     )
     mons = parse_monitors([
         Dict(

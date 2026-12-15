@@ -1,14 +1,13 @@
 """
     discover_runs(scan_root::AbstractString) -> Vector{String}
 
-Recursively discover run directories containing `solver_history.csv` (or legacy
-`residuals.csv`) under `scan_root`.
+Recursively discover run directories containing `solver_history.csv` under `scan_root`.
 """
 function discover_runs(scan_root::AbstractString)::Vector{String}
     runs = String[]
     isdir(scan_root) || return runs
     for (root, _, files) in walkdir(scan_root)
-        if "solver_history.csv" in files || "residuals.csv" in files
+        if "solver_history.csv" in files
             push!(runs, normpath(root))
         end
     end
@@ -21,106 +20,206 @@ function _safe_float(s::AbstractString, default::Float64 = NaN)::Float64
     return v === nothing ? default : v
 end
 
-function _parse_csv_columns(csv_path::AbstractString)
-    lines = isfile(csv_path) ? readlines(csv_path) : String[]
-    cols = Dict{String, Vector{Float64}}()
-    headers = String[]
-    if length(lines) >= 2
-        headers = String[strip(h) for h in split(lines[1], ',')]
-        for h in headers
-            cols[h] = Float64[]
-        end
-        for row in @view lines[2:end]
-            isempty(strip(row)) && continue
-            vals = split(row, ',')
-            length(vals) == length(headers) || continue
-            for (k, h) in enumerate(headers)
-                push!(cols[h], _safe_float(vals[k]))
-            end
-        end
-    end
-    return cols, headers
+mutable struct _FileTailState
+    inode::UInt64
+    mtime::Float64
+    size::Int64
+    offset::Int64
 end
 
-function _parse_adjoint_history(csv_path::AbstractString)
-    objectives = String[]
-    series = Dict{String, Dict{String, Vector{Float64}}}()
-    isfile(csv_path) || return objectives, series
-    lines = readlines(csv_path)
-    length(lines) >= 2 || return objectives, series
-    headers = String[strip(h) for h in split(lines[1], ',')]
-    idx_map = Dict{String, Int}(h => k for (k, h) in enumerate(headers))
-    haskey(idx_map, "objective") || return objectives, series
+_FileTailState() = _FileTailState(UInt64(0), -1.0, -1, 0)
 
-    obj_col = idx_map["objective"]
-    num_cols = ("iter", "abs_residual", "rel_residual", "ptc_step", "cfl", "wall_time_s")
-    for row in @view lines[2:end]
+function _read_new_complete_lines!(st::_FileTailState, path::AbstractString)
+    if !isfile(path)
+        changed = st.size >= 0
+        st.inode = UInt64(0)
+        st.mtime = -1.0
+        st.size = -1
+        st.offset = 0
+        return (changed ? :reset : :unchanged), String[]
+    end
+    fs = stat(path)
+    if fs.mtime == st.mtime && fs.size == st.size && fs.inode == st.inode
+        return :unchanged, String[]
+    end
+    reset = (st.size < 0) || (fs.size < st.offset) || (fs.inode != st.inode)
+    if reset
+        st.offset = 0
+    end
+    new_lines = String[]
+    open(path, "r") do io
+        seek(io, st.offset)
+        raw = read(io)
+        last_nl = findlast(==(UInt8('\n')), raw)
+        if last_nl !== nothing
+            chunk = String(raw[1:last_nl])
+            st.offset += last_nl
+            append!(new_lines, split(chunk, '\n'; keepempty = false))
+        end
+    end
+    st.inode = fs.inode
+    st.mtime = fs.mtime
+    st.size = fs.size
+    return (reset ? :reset : :appended), new_lines
+end
+
+mutable struct _CsvCache
+    tail::_FileTailState
+    headers::Vector{String}
+    cols::Dict{String, Vector{Float64}}
+end
+
+_CsvCache() = _CsvCache(_FileTailState(), String[], Dict{String, Vector{Float64}}())
+
+function _update_csv_cache!(cache::_CsvCache, csv_path::AbstractString)
+    status, lines = _read_new_complete_lines!(cache.tail, csv_path)
+    status == :unchanged && return cache.cols, cache.headers
+    if status == :reset
+        empty!(cache.headers)
+        empty!(cache.cols)
+    end
+    start_idx = 1
+    if isempty(cache.headers) && !isempty(lines)
+        for h in split(lines[1], ',')
+            hs = String(strip(h))
+            push!(cache.headers, hs)
+            cache.cols[hs] = Float64[]
+        end
+        start_idx = 2
+    end
+    n_hdr = length(cache.headers)
+    for idx in start_idx:length(lines)
+        row = lines[idx]
         isempty(strip(row)) && continue
         vals = split(row, ',')
-        length(vals) == length(headers) || continue
+        length(vals) == n_hdr || continue
+        for (k, h) in enumerate(cache.headers)
+            push!(cache.cols[h], _safe_float(vals[k]))
+        end
+    end
+    return cache.cols, cache.headers
+end
+
+const _ADJOINT_NUM_COLS = (
+    "iter", "abs_residual", "rel_residual", "ptc_step", "cfl", "wall_time_s"
+)
+
+mutable struct _AdjointCsvCache
+    tail::_FileTailState
+    idx_map::Dict{String, Int}
+    objectives::Vector{String}
+    series::Dict{String, Dict{String, Vector{Float64}}}
+end
+
+function _AdjointCsvCache()
+    return _AdjointCsvCache(
+        _FileTailState(),
+        Dict{String, Int}(),
+        String[],
+        Dict{String, Dict{String, Vector{Float64}}}()
+    )
+end
+
+function _update_adjoint_cache!(cache::_AdjointCsvCache, csv_path::AbstractString)
+    status, lines = _read_new_complete_lines!(cache.tail, csv_path)
+    status == :unchanged && return cache.objectives, cache.series
+    if status == :reset
+        empty!(cache.idx_map)
+        empty!(cache.objectives)
+        empty!(cache.series)
+    end
+    start_idx = 1
+    if isempty(cache.idx_map) && !isempty(lines)
+        for (k, h) in enumerate(split(lines[1], ','))
+            cache.idx_map[String(strip(h))] = k
+        end
+        start_idx = 2
+    end
+    obj_col = get(cache.idx_map, "objective", 0)
+    obj_col > 0 || return cache.objectives, cache.series
+    n_hdr = length(cache.idx_map)
+    for idx in start_idx:length(lines)
+        row = lines[idx]
+        isempty(strip(row)) && continue
+        vals = split(row, ',')
+        length(vals) == n_hdr || continue
         obj = String(strip(vals[obj_col]))
         isempty(obj) && continue
-        if !haskey(series, obj)
-            push!(objectives, obj)
-            series[obj] = Dict{String, Vector{Float64}}(c => Float64[] for c in num_cols)
+        if !haskey(cache.series, obj)
+            push!(cache.objectives, obj)
+            cache.series[obj] = Dict{String, Vector{Float64}}(
+                c => Float64[] for c in _ADJOINT_NUM_COLS
+            )
         end
-        sdict = series[obj]
-        for c in num_cols
-            k = get(idx_map, c, 0)
+        sdict = cache.series[obj]
+        for c in _ADJOINT_NUM_COLS
+            k = get(cache.idx_map, c, 0)
             push!(sdict[c], k > 0 ? _safe_float(vals[k]) : NaN)
         end
     end
-    return objectives, series
+    return cache.objectives, cache.series
+end
+
+mutable struct _RunCacheEntry
+    hist::_CsvCache
+    mon::_CsvCache
+    adj::_AdjointCsvCache
+    meta_state::_FileTailState
+    meta::Dict{String, Any}
+end
+
+function _RunCacheEntry()
+    return _RunCacheEntry(
+        _CsvCache(), _CsvCache(), _AdjointCsvCache(), _FileTailState(), Dict{String, Any}()
+    )
+end
+
+function _update_meta_cache!(entry::_RunCacheEntry, yml_path::AbstractString)
+    if !isfile(yml_path)
+        entry.meta_state.size >= 0 && empty!(entry.meta)
+        entry.meta_state.inode = UInt64(0)
+        entry.meta_state.mtime = -1.0
+        entry.meta_state.size = -1
+        return entry.meta
+    end
+    fs = stat(yml_path)
+    st = entry.meta_state
+    if fs.mtime == st.mtime && fs.size == st.size && fs.inode == st.inode
+        return entry.meta
+    end
+    parsed = YAML.load_file(yml_path)
+    entry.meta = parsed isa AbstractDict ?
+                 Dict{String, Any}(string(k) => v for (k, v) in parsed) :
+                 Dict{String, Any}()
+    st.inode = fs.inode
+    st.mtime = fs.mtime
+    st.size = fs.size
+    return entry.meta
 end
 
 """
-    load_run_data(run_dir::AbstractString) -> NamedTuple
+    load_run_data(run_dir::AbstractString; cache = nothing) -> NamedTuple
 
-Load `solver_history.csv` (or legacy `residuals.csv`), optional `monitor_history.csv` (or
-`monitors.csv`), optional `adjoint_history.csv`, and optional `solver_meta.yml` (or legacy
-`run_meta.json`) from `run_dir`, normalizing legacy runs dynamically if per-equation
-normalized columns are absent.
+Load `solver_history.csv`, optional `monitor_history.csv`, optional `adjoint_history.csv`,
+and optional `solver_meta.yml` from `run_dir`. When `cache::Dict{String, _RunCacheEntry}`
+is provided, unchanged files are skipped via `stat` and appended CSV rows are read
+incrementally from the last byte offset.
 """
-function load_run_data(run_dir::AbstractString)
-    hist_path = isfile(joinpath(run_dir, "solver_history.csv")) ?
-                joinpath(run_dir, "solver_history.csv") :
-                joinpath(run_dir, "residuals.csv")
-    mon_path = isfile(joinpath(run_dir, "monitor_history.csv")) ?
-               joinpath(run_dir, "monitor_history.csv") :
-               joinpath(run_dir, "monitors.csv")
-    cols, _ = _parse_csv_columns(hist_path)
-    mon_cols, mon_headers = _parse_csv_columns(mon_path)
+function load_run_data(
+        run_dir::AbstractString;
+        cache::Union{Nothing, Dict{String, _RunCacheEntry}} = nothing
+)
+    key = normpath(String(run_dir))
+    entry = cache === nothing ? _RunCacheEntry() : get!(_RunCacheEntry, cache, key)
+    cols, _ = _update_csv_cache!(entry.hist, joinpath(key, "solver_history.csv"))
+    mon_cols, mon_headers = _update_csv_cache!(
+        entry.mon, joinpath(key, "monitor_history.csv")
+    )
     mon_names = String[h for h in mon_headers if h != "iter"]
-    adj_objs, adj_series = _parse_adjoint_history(joinpath(run_dir, "adjoint_history.csv"))
-
-    # Backfill normalized equation columns cleanly for legacy Sprint 5 baseline CSVs.
-    if haskey(cols, "norm_rho") && !haskey(cols, "rel_rho") && !isempty(cols["norm_rho"])
-        n0 = max(get(cols, "norm_R", [1.0])[1], 1.0e-30)
-        mom0 = hypot(cols["norm_rhou"][1], cols["norm_rhov"][1], cols["norm_rhow"][1])
-        fl = max(1.0e-2 * n0, 1.0e-30)
-        scales = (
-            ("norm_rho", "rel_rho", max(cols["norm_rho"][1], fl)),
-            ("norm_rhou", "rel_rhou", max(mom0, fl)),
-            ("norm_rhov", "rel_rhov", max(mom0, fl)),
-            ("norm_rhow", "rel_rhow", max(mom0, fl)),
-            ("norm_rhoE", "rel_rhoE", max(cols["norm_rhoE"][1], fl))
-        )
-        for (raw_k, rel_k, sc) in scales
-            cols[rel_k] = cols[raw_k] ./ sc
-        end
-    end
-
-    yml_meta = joinpath(run_dir, "solver_meta.yml")
-    json_meta = joinpath(run_dir, "run_meta.json")
-    meta = if isfile(yml_meta)
-        parsed = YAML.load_file(yml_meta)
-        parsed isa AbstractDict ? Dict{String, Any}(string(k) => v for (k, v) in parsed) :
-        Dict{String, Any}()
-    elseif isfile(json_meta)
-        JSON.parsefile(json_meta)
-    else
-        Dict{String, Any}()
-    end
+    adj_objs, adj_series = _update_adjoint_cache!(
+        entry.adj, joinpath(key, "adjoint_history.csv")
+    )
+    meta = _update_meta_cache!(entry, joinpath(key, "solver_meta.yml"))
     return (
         cols = cols,
         mon_cols = mon_cols,
@@ -130,11 +229,15 @@ function load_run_data(run_dir::AbstractString)
     )
 end
 
-function _discover_monitor_names(runs::AbstractVector)::Vector{String}
+function _discover_monitor_names(
+        runs::AbstractVector,
+        run_data::AbstractDict
+)::Vector{String}
     names = String[]
     seen = Set{String}()
     for rdir in runs
-        d = load_run_data(String(rdir))
+        d = get(run_data, String(rdir), nothing)
+        d === nothing && continue
         for m in d.mon_names
             if !(m in seen)
                 push!(seen, m)

@@ -123,7 +123,7 @@ function _build_dashboard_layout(
                 id = "adjoint-table",
                 columns = [Dict("name" => c, "id" => id)
                            for (c, id) in (
-                    ("Run", "run"), ("Objective", "objective"), ("GMRES Iter", "iter"),
+                    ("Run", "run"), ("Objective", "objective"), ("Krylov Iter", "iter"),
                     ("Rel Residual", "rel_res"), ("Wall (s)", "wall_s")
                 )],
                 data = Any[],

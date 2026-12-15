@@ -65,8 +65,8 @@ julia --project=apps/dashboard -e 'using Pkg; Pkg.instantiate()'
 julia --project=apps/dashboard apps/dashboard/app.jl examples --host 127.0.0.1 --port 8050
 ```
 
-Open `http://127.0.0.1:8050` (or simply `http://localhost:8050`) in a browser. The dashboard recursively scans the target directory for active or completed runs (`solver_history.csv`), polls live runs at a configurable interval, and renders:
+Open `http://127.0.0.1:8050` (or simply `http://localhost:8050`) in a browser. The dashboard recursively scans the target directory for active or completed runs (`solver_history.csv`), polls live runs incrementally at a configurable interval (skipping unchanged files via `stat` and tail-appending new CSV rows), and renders:
 - Multi-run comparison for global and per-equation residuals,
 - CFL evolution, GMRES & JVP work per step, and cross-rank RSS memory usage,
-- Monitor history curves (`monitor_history.csv`) and per-objective adjoint GMRES convergence (`adjoint_history.csv`),
+- Monitor history curves (`monitor_history.csv`) and per-objective adjoint Krylov convergence (`adjoint_history.csv`),
 - Summary tables backed by `solver_meta.yml`.

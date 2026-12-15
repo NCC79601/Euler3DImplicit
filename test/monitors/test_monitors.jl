@@ -368,6 +368,9 @@ isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
         )
         res = solve(cfg, MPI.COMM_NULL; print_stdout = false)
         @test res.monitors !== nothing
+        @test res.monitors.csv_io === nothing
+        @test occursin("MonitorManager(", sprint(show, res.monitors))
+        @test close_monitors!(res.monitors) === nothing
         mon_csv = joinpath(tmp, "monitor_history.csv")
         @test isfile(mon_csv)
         lines = readlines(mon_csv)
