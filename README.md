@@ -38,6 +38,9 @@ julia --project=. scripts/run.jl examples/bump_channel_flow/bump_channel_flow_co
 
 # Run the refined benchmark with monitors and discrete adjoint derivatives
 julia --project=. scripts/run.jl examples/bump_channel_flow_refine/bump_channel_flow_refine_config.yml --np 4 --output-dir examples/bump_channel_flow_refine/output
+
+# Or submit a single-node MPI job on a SLURM cluster (output defaults to <config_dir>/output)
+sbatch -p <partition> -n 8 scripts/run_slurm.sh examples/bump_channel_flow/bump_channel_flow_config.yml
 ```
 
 Or run programmatically in Julia:
@@ -80,7 +83,7 @@ julia --project=. scripts/coverage.jl --suite full --lcov lcov.info --clean
 ```text
 ├── src/                  # Core solver modules (config, parallel, mesh, physics, discretization,
 │                         # linear_solver, monitors, logging, nonlinear_solver, adjoint_solver, io)
-├── scripts/              # CLI MPI launcher (run.jl) and multi-rank LCOV merger (coverage.jl)
+├── scripts/              # CLI MPI launcher (run.jl), SLURM script (run_slurm.sh), and LCOV merger (coverage.jl)
 ├── apps/dashboard/       # Standalone Plotly/Dash live convergence monitoring app
 ├── examples/             # Transonic bump-channel benchmark configs and STAR-CCM+ CGNS meshes
 ├── docs/                 # Documenter.jl guide, YAML reference, theory derivations, and API manual

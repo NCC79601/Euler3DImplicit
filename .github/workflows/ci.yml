@@ -4,9 +4,27 @@ on:
   push:
     branches:
       - main
+    paths:
+      - 'src/**'
+      - 'test/**'
+      - 'scripts/**/*.jl'
+      - 'apps/**'
+      - 'examples/**'
+      - 'Project.toml'
+      - '.JuliaFormatter.toml'
+      - '.github/workflows/ci.yml'
   pull_request:
     branches:
       - main
+    paths:
+      - 'src/**'
+      - 'test/**'
+      - 'scripts/**/*.jl'
+      - 'apps/**'
+      - 'examples/**'
+      - 'Project.toml'
+      - '.JuliaFormatter.toml'
+      - '.github/workflows/ci.yml'
   workflow_dispatch:
     inputs:
       suite:
