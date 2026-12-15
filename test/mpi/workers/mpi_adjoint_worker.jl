@@ -6,7 +6,10 @@ using Euler3DImplicit: AdjointLinearOperator, JFNKLinearOperator, MPI, MPIVector
 isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
     include(joinpath(@__DIR__, "..", "..", "test_resources.jl"))
 
-function _make_mpi_adjoint_cfg(out_dir::AbstractString)
+function _make_mpi_adjoint_cfg(
+        out_dir::AbstractString;
+        pressure_mode::String = "uniform"
+)
     base_cfg = load_config(BUMP_FLOW_CONFIG)
     bcs = AbstractBoundaryCondition[bc isa OutletBC ?
                                     OutletBC(
@@ -14,7 +17,7 @@ function _make_mpi_adjoint_cfg(out_dir::AbstractString)
                                         bc.patch_names,
                                         70.0e3,
                                         bc.backflow_temperature,
-                                        "average"
+                                        pressure_mode
                                     ) : bc
                                     for bc in base_cfg.physics.boundary_conditions]
     phys = PhysicsConfig(
@@ -150,6 +153,28 @@ function run_adjoint_worker()
         rhs = dot(MPIVector(v, comm), MPIVector(JTz, comm))
         dp_err = abs(lhs - rhs) / max(abs(lhs), abs(rhs), 1.0e-30)
         @assert dp_err < 1.0e-13 "MPI VJP vs JVP dot-product error too large: $dp_err"
+
+        # 1b. Parallel VJP vs JVP dot-product identity for "average" outlet (_mpi_sum)
+        cfg_avg = _make_mpi_adjoint_cfg(tmp_dir; pressure_mode = "average")
+        disc_avg = build_spatial_discretization(dmesh, cfg_avg, comm)
+        op_jvp_avg = JFNKLinearOperator(
+            sim.U, Δτ, disc_avg, ws;
+            prec = nothing, comm = comm,
+            order = 2, include_time_term = false,
+            exchange_halo = true, freeze_limiter = false
+        )
+        op_vjp_avg = AdjointLinearOperator(
+            sim.U, Δτ, disc_avg, ws;
+            prec = nothing, comm = comm,
+            order = 2, include_time_term = false,
+            exchange_halo = true, freeze_limiter = false
+        )
+        compute_jvp!(Jv, op_jvp_avg, v; apply_prec = false)
+        compute_vjp!(JTz, op_vjp_avg, z; apply_prec = false)
+        lhs_avg = dot(MPIVector(z, comm), MPIVector(Jv, comm))
+        rhs_avg = dot(MPIVector(v, comm), MPIVector(JTz, comm))
+        dp_err_avg = abs(lhs_avg - rhs_avg) / max(abs(lhs_avg), abs(rhs_avg), 1.0e-30)
+        @assert dp_err_avg < 1.0e-13 "MPI average-outlet VJP vs JVP error too large: $dp_err_avg"
 
         # 2. Gather global adjoint fields and compare against serial on rank 0
         g_psi_list = [gather_owned_field(r.ψ, dmesh, comm) for r in sim.adjoint]
