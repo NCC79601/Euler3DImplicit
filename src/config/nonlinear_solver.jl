@@ -1,7 +1,10 @@
 """
     SwitchedEvolutionRelaxationConfig <: AbstractPTCConfig
 
-Switched Evolution Relaxation (SER) pseudo-time-step CFL evolution parameters.
+Switched Evolution Relaxation (SER) / Constrained-PTC pseudo-time-step CFL evolution
+parameters. Setting `min_growth_factor == 1.0` (default) recovers pure Kelley-Keyes SER;
+setting `min_growth_factor > 1.0` (e.g., `1.4`) enables Constrained-PTC / ADflow ANK
+multiplicative CFL progression on accepted full steps (`α == α_init`).
 """
 struct SwitchedEvolutionRelaxationConfig <: AbstractPTCConfig
     cfl_init::Float64
@@ -10,6 +13,26 @@ struct SwitchedEvolutionRelaxationConfig <: AbstractPTCConfig
     β::Float64
     shrink_on_failure::Float64
     max_growth_factor::Float64
+    min_growth_factor::Float64
+end
+
+function SwitchedEvolutionRelaxationConfig(
+        cfl_init::Float64,
+        cfl_min::Float64,
+        cfl_max::Float64,
+        β::Float64,
+        shrink_on_failure::Float64,
+        max_growth_factor::Float64
+)
+    return SwitchedEvolutionRelaxationConfig(
+        cfl_init,
+        cfl_min,
+        cfl_max,
+        β,
+        shrink_on_failure,
+        max_growth_factor,
+        1.0
+    )
 end
 
 config_name(::Type{SwitchedEvolutionRelaxationConfig}) = "switched_evolution_relaxation"
@@ -30,13 +53,18 @@ function from_config(::Type{SwitchedEvolutionRelaxationConfig}, dict::AbstractDi
         get(dict, "max_growth_factor", 10.0),
         "solver.nonlinear_solver.ptc.max_growth_factor"
     )
+    min_growth_factor = parse_float(
+        get(dict, "min_growth_factor", 1.0),
+        "solver.nonlinear_solver.ptc.min_growth_factor"
+    )
     return SwitchedEvolutionRelaxationConfig(
         cfl_init,
         cfl_min,
         cfl_max,
         β,
         shrink_on_failure,
-        max_growth_factor
+        max_growth_factor,
+        min_growth_factor
     )
 end
 

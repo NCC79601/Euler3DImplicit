@@ -7,6 +7,9 @@ using Euler3DImplicit: MPI, SVector, YAML, _compute_positivity_step_limit,
                        render_braille_adjoint_plot, render_braille_residual_plot,
                        shrink_cfl, update_cfl
 
+isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
+    include(joinpath(@__DIR__, "..", "test_resources.jl"))
+
 @testset "Nonlinear Solver: PTC, Globalization, Logger & Steady Solve" begin
     @testset "Switched Evolution Relaxation (SER) & Step-Size CFL Coupling" begin
         ptc = SwitchedEvolutionRelaxationConfig(0.5, 0.1, 1.0e6, 1.0, 0.5, 10.0)
@@ -15,11 +18,19 @@ using Euler3DImplicit: MPI, SVector, YAML, _compute_positivity_step_limit,
         @test update_cfl(ptc, 2.0, 1.0e-5, 1.0; α = 1.0, α_init = 1.0) ≈ 20.0
         @test update_cfl(ptc, 5.0e5, 0.1, 1.0; α = 1.0, α_init = 1.0) ≈ 1.0e6
         @test update_cfl(ptc, 0.2, 2.0, 1.0; α = 1.0, α_init = 1.0) ≈ 0.1
-        # Step-size coupling: mild backtracking holds CFL; strong backtracking shrinks CFL
+        # Step-size coupling: mild backtracking (0.25 <= α < 1.0) holds CFL; strong backtracking (α < 0.25) shrinks CFL
         @test update_cfl(ptc, 10.0, 0.5, 1.0; α = 0.5, α_init = 1.0) ≈ 10.0
-        @test update_cfl(ptc, 10.0, 0.5, 1.0; α = 0.25, α_init = 1.0) ≈ 5.0
+        @test update_cfl(ptc, 10.0, 0.5, 1.0; α = 0.25, α_init = 1.0) ≈ 10.0
+        @test update_cfl(ptc, 10.0, 0.5, 1.0; α = 0.2, α_init = 1.0) ≈ 5.0
         @test shrink_cfl(ptc, 1.0) ≈ 0.5
         @test shrink_cfl(ptc, 0.15) ≈ 0.1
+
+        # Constrained-PTC min_growth_factor on accepted full steps (α == α_init)
+        ptc_ramp = SwitchedEvolutionRelaxationConfig(0.5, 0.1, 1.0e6, 1.0, 0.5, 10.0, 1.4)
+        @test update_cfl(ptc_ramp, 10.0, 1.0, 1.0; α = 1.0, α_init = 1.0) ≈ 14.0
+        @test update_cfl(ptc_ramp, 10.0, 0.5, 1.0; α = 1.0, α_init = 1.0) ≈ 20.0
+        @test update_cfl(ptc_ramp, 10.0, 0.5, 1.0; α = 0.4, α_init = 1.0) ≈ 10.0
+        @test update_cfl(ptc_ramp, 10.0, 0.5, 1.0; α = 0.2, α_init = 1.0) ≈ 5.0
     end
 
     @testset "Polynomial Backtracking, Analytical Positivity Limit, Norms & State Checks" begin
@@ -198,10 +209,7 @@ using Euler3DImplicit: MPI, SVector, YAML, _compute_positivity_step_limit,
         @test _should_rebuild_preconditioner(
             lag_adp, 3, 1, 0.6, 0.5, r_bad, 10, 1000, false)
 
-        cfg_path = joinpath(
-            @__DIR__, "..", "..", "examples", "bump_channel_flow", "bump_channel_flow_config.yml"
-        )
-        base_cfg = load_config(cfg_path)
+        base_cfg = load_config(BUMP_FLOW_CONFIG)
         mktempdir() do tmp
             out_cfg = OutputConfig(
                 tmp,
@@ -341,10 +349,7 @@ using Euler3DImplicit: MPI, SVector, YAML, _compute_positivity_step_limit,
     end
 
     @testset "Line Search & End-to-End Serial bump_channel_flow" begin
-        cfg_path = joinpath(
-            @__DIR__, "..", "..", "examples", "bump_channel_flow", "bump_channel_flow_config.yml"
-        )
-        cfg = load_config(cfg_path)
+        cfg = load_config(BUMP_FLOW_CONFIG)
         mktempdir() do tmp
             sim = solve(cfg, MPI.COMM_NULL; print_stdout = false, output_dir = tmp)
             res = sim.result

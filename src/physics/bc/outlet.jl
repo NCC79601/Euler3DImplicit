@@ -70,40 +70,6 @@ function _outlet_mean_pressure_from_U(
     return area_glob > zero(T) ? p_area_glob / area_glob : zero(T)
 end
 
-# Scalar-parameter overload of `_inlet_boundary_state` for zero-allocation, AD-safe
-# normal total-condition backflow at outlets (p0 = p_target, T0 = T_back, d = -n).
-@inline function _inlet_boundary_state(
-        Wi::SVector{5, T},
-        n::SVector{3, T},
-        p0::T,
-        T0::T,
-        d::SVector{3, T},
-        gas::GasProperties
-)::SVector{5, T} where {T}
-    ρi, ui, vi, wi, pi = Wi[1], Wi[2], Wi[3], Wi[4], Wi[5]
-    ai = sqrt(gas.γ * pi / ρi)
-    qn_i = ui * n[1] + vi * n[2] + wi * n[3]
-    R_plus = qn_i + T(2) * gas.inv_γm1 * ai
-
-    cos_θ = max(-(d[1] * n[1] + d[2] * n[2] + d[3] * n[3]), T(1.0e-6))
-
-    a02 = T(gas.γ * gas.R) * T0
-    a0 = sqrt(a02)
-    denom = gas.γm1 * cos_θ^2 + T(2)
-    radicand = max(
-        gas.γm1 * (denom * a02 - T(0.5) * gas.γm1^2 * R_plus^2),
-        T(1.0e-12) * a02
-    )
-    ab = clamp((gas.γm1 * R_plus + cos_θ * sqrt(radicand)) / denom, T(1.0e-6) * a0, a0)
-
-    ub_mag = max((T(2) * gas.inv_γm1 * ab - R_plus) / cos_θ, zero(T))
-    Tratio = (ab / a0)^2
-    Tb = T0 * Tratio
-    pb = p0 * Tratio^(gas.γ * gas.inv_γm1)
-    ρb = pb / (T(gas.R) * Tb)
-    return SVector{5, T}(ρb, ub_mag * d[1], ub_mag * d[2], ub_mag * d[3], pb)
-end
-
 @inline function _outlet_boundary_state(
         Wi::SVector{5, T},
         n::SVector{3, T},

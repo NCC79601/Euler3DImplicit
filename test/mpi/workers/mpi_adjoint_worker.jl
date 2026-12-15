@@ -3,18 +3,11 @@ using Euler3DImplicit
 using Euler3DImplicit: AdjointLinearOperator, JFNKLinearOperator, MPI, MPIVector,
                        compute_jvp!, compute_vjp!, dot, norm, parse_monitors
 
+isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
+    include(joinpath(@__DIR__, "..", "..", "test_resources.jl"))
+
 function _make_mpi_adjoint_cfg(out_dir::AbstractString)
-    base_cfg = load_config(
-        joinpath(
-        @__DIR__,
-        "..",
-        "..",
-        "..",
-        "examples",
-        "bump_channel_flow",
-        "bump_channel_flow_config.yml"
-    )
-    )
+    base_cfg = load_config(BUMP_FLOW_CONFIG)
     bcs = AbstractBoundaryCondition[bc isa OutletBC ?
                                     OutletBC(
                                         bc.name,

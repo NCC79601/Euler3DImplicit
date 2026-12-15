@@ -7,6 +7,9 @@ using Euler3DImplicit: Active, Duplicated, Enzyme, Forward, MPI, Reverse, SVecto
                        partition_mesh, redim_conservative, redim_primitive, total_energy,
                        total_enthalpy
 
+isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
+    include(joinpath(@__DIR__, "..", "test_resources.jl"))
+
 @testset "Physics: EOS, Nondim, HLLC & BCs" begin
     @testset "Ideal Gas EOS & State Conversions" begin
         gas = GasProperties(1.4, 287.058)
@@ -26,15 +29,7 @@ using Euler3DImplicit: Active, Duplicated, Enzyme, Forward, MPI, Reverse, SVecto
     end
 
     @testset "Reference Scales & Nondimensionalization" begin
-        cfg_path = joinpath(
-            @__DIR__,
-            "..",
-            "..",
-            "examples",
-            "bump_channel_flow",
-            "bump_channel_flow_config.yml"
-        )
-        cfg = load_config(cfg_path)
+        cfg = load_config(BUMP_FLOW_CONFIG)
         mesh = read_mesh(cfg)
         mappings = match_periodic_interfaces(mesh, cfg)
         red, part = partition_mesh(mesh, mappings, 1)

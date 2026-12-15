@@ -14,18 +14,18 @@ At nonlinear step $k$, the local pseudo-time step $\Delta\tau_{k,i}$ at owned ve
 
 where $\Delta\hat{S}_i^d = \frac{1}{2}\left(\sum_{e \ni i} |S_{e,d}| + \sum_{b \ni i} |S_{b,d}|\right)$ are precomputed projected control-volume areas.
 
-The CFL number evolves by **Switched Evolution Relaxation (SER)** [kelley1998](@cite) coupled with the accepted line-search step size $\alpha$ (compared against the nominal full step $\alpha_{\mathrm{init}}$, not the positivity-clipped starting step $\alpha_0$):
+The CFL number evolves by **Switched Evolution Relaxation (SER)** [kelley1998](@cite) with optional **Constrained-PTC / ANK multiplicative progression** (`min_growth_factor` $\gamma_{\mathrm{ramp}} \ge 1$; [ceze2015](@cite); [yildirim2019](@cite)), coupled with the accepted line-search step size $\alpha$ (compared against the nominal full step $\alpha_{\mathrm{init}}$, not the positivity-clipped starting step $\alpha_0$):
 
 ```math
 \mathrm{CFL}_{k+1} =
 \begin{cases}
-\operatorname{clamp}\!\left(\mathrm{CFL}_k \cdot \min\!\left\{\left(\frac{\|\mathbf{R}_{k-1}\|_2}{\|\mathbf{R}_k\|_2}\right)^{\beta},\, g_{\max}\right\}; \, \mathrm{CFL}_{\min},\, \mathrm{CFL}_{\max}\right), & \alpha = \alpha_{\mathrm{init}}, \\
-\operatorname{clamp}(\mathrm{CFL}_k;\, \mathrm{CFL}_{\min},\, \mathrm{CFL}_{\max}), & 0.5\,\alpha_{\mathrm{init}} \le \alpha < \alpha_{\mathrm{init}}, \\
-\max\{ \mathrm{CFL}_{\min},\, s_{\mathrm{fail}}\,\mathrm{CFL}_k \}, & \alpha < 0.5\,\alpha_{\mathrm{init}} \text{ or linear solver failed to converge}.
+\operatorname{clamp}\!\left(\mathrm{CFL}_k \cdot \min\!\left\{g_{\mathrm{eff}},\, g_{\max}\right\}; \, \mathrm{CFL}_{\min},\, \mathrm{CFL}_{\max}\right), & \alpha = \alpha_{\mathrm{init}}, \\
+\operatorname{clamp}(\mathrm{CFL}_k;\, \mathrm{CFL}_{\min},\, \mathrm{CFL}_{\max}), & 0.25\,\alpha_{\mathrm{init}} \le \alpha < \alpha_{\mathrm{init}}, \\
+\max\{ \mathrm{CFL}_{\min},\, s_{\mathrm{fail}}\,\mathrm{CFL}_k \}, & \alpha < 0.25\,\alpha_{\mathrm{init}} \text{ or linear solver failed to converge},
 \end{cases}
 ```
 
-When a full Newton step is accepted and the linear solver converged, we scale the CFL number according to the relative steady residual ratio (capped at $g_{\max}$). When line search is heavily backtracked ($\alpha < 0.5\,\alpha_{\mathrm{init}}$) or the linear solver fails to converge within `max_iterations`, we use factor $s_{\mathrm{fail}}$ to decrease CFL for the next step. Otherwise, when line search is only slightly backtracked, we keep the CFL unchanged.
+where $g_{\mathrm{raw}} = (\|\mathbf{R}_{k-1}\|_2 / \|\mathbf{R}_k\|_2)^{\beta}$ and $g_{\mathrm{eff}} = \max\{g_{\mathrm{raw}},\, \gamma_{\mathrm{ramp}}\}$ when $\gamma_{\mathrm{ramp}} > 1$ (or $g_{\mathrm{eff}} = g_{\mathrm{raw}}$ for pure Kelley–Keyes SER when $\gamma_{\mathrm{ramp}} = 1$). When a full step is accepted on $\mathbf{G}_k(\mathbf{U})$ and the linear solver converged, $\gamma_{\mathrm{ramp}} > 1$ prevents low-CFL explicit crawling and allows rapid recovery after transient shock-motion backtracks. Mild single-step polynomial backtracks ($0.25\,\alpha_{\mathrm{init}} \le \alpha < \alpha_{\mathrm{init}}$, matching the safeguarded 2-point quadratic range $[0.1, 0.5]$) hold the CFL unchanged; only severe backtracking ($\alpha < 0.25\,\alpha_{\mathrm{init}}$) or linear-solver non-convergence shrinks CFL by $s_{\mathrm{fail}}$.
 
 Separately from the post-step SER update above, if line search fails completely across `max_steps` within step $k$, `solve_steady!` shrinks the CFL in-step by $s_{\mathrm{fail}}$, marks the preconditioner dirty, and retries the same nonlinear iteration up to `max_cfl_retries = 8` times before declaring divergence.
 
@@ -78,7 +78,7 @@ Separately from the post-step SER update above, if line search fails completely 
 
 - **First-Order Warm-Start (`first_order_startup`)**: Optionally runs 1st-order spatial iterations at capped CFL until `rel_R <= residual_threshold` or `max_iterations` is reached, establishing shock location and bulk flow features before switching seamlessly to 2nd-order WLSQ reconstruction, restoring the initial 2nd-order reference norm $\|\mathbf{R}_0\|_2$, and resetting CFL to `cfl_after_switch`.
 - **Preconditioner Lagging (`preconditioner_lagging`)**: Reassembling the 1st-order block Jacobian and factoring ILU(0) can be lagged via `"none"`, `"fixed_interval"`, or `"adaptive"`. In `"fixed_interval"` mode, rebuild occurs every `interval` steps (or on `iter <= 1`, failed linear solve, or strong line-search backtracking). In `"adaptive"` mode, rebuild is triggered whenever:
-  - iteration $\le 1$ or line search backtracked strongly ($\alpha < 0.5\alpha_{\mathrm{init}}$) or failed,
+  - iteration $\le 1$ or line search backtracked strongly ($\alpha < 0.25\alpha_{\mathrm{init}}$) or failed,
   - steps since rebuild $\ge$ `max_interval`,
   - current CFL changed relative to build-time CFL by factor $\ge$ `cfl_ratio_threshold`,
   - the previous linear solve failed to converge, or

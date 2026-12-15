@@ -362,7 +362,7 @@ function solve_steady!(
                 ) :
                            shrink_cfl(ptc, cfl_used)
                 cfl = in_startup ? min(next_cfl, startup_cfg.cfl_max) : next_cfl
-                if ls_res.α < 0.5 * ls_cfg.α_init
+                if ls_res.α < 0.25 * ls_cfg.α_init
                     force_rebuild = true
                 end
             end

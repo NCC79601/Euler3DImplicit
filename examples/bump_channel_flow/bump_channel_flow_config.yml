@@ -75,10 +75,10 @@ solver:
     convergence_criteria:
       method: eisenstat_walker
       eta_init: 0.1
-      eta_max: 0.1
-      eta_min: 1e-6
+      eta_max: 0.5
+      eta_min: 1e-12
       gamma: 0.9
-      alpha: 1.5
+      alpha: 2.0
     max_iterations: 1000
   nonlinear_solver:
     ptc:
@@ -88,6 +88,7 @@ solver:
       CFL_max: 1e6
       beta: 1.0
       shrink_on_failure: 0.5
+      min_growth_factor: 1.4
       max_growth_factor: 10.0
     line_search:
       method: backtracking

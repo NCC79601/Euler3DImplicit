@@ -5,6 +5,9 @@ using Euler3DImplicit: CGNS_TETRA_4, CGNS_TRI_3, SVector, build_local_distribute
                        extract_partition_submeshes, match_periodic_interfaces,
                        nondimensionalize_geometry, partition_mesh
 
+isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
+    include(joinpath(@__DIR__, "..", "test_resources.jl"))
+
 function _make_single_tet_mesh()
     coords = [0.0 1.0 0.0 0.0
               0.0 0.0 1.0 0.0
@@ -25,15 +28,7 @@ function _make_single_tet_mesh()
 end
 
 @testset "Discretization: WLSQ, Nishikawa R3 & Residual Kernels" begin
-    cfg_path = joinpath(
-        @__DIR__,
-        "..",
-        "..",
-        "examples",
-        "bump_channel_flow",
-        "bump_channel_flow_config.yml"
-    )
-    cfg = load_config(cfg_path)
+    cfg = load_config(BUMP_FLOW_CONFIG)
     mesh = read_mesh(cfg)
     mappings = match_periodic_interfaces(mesh, cfg)
     red, part = partition_mesh(mesh, mappings, 1)

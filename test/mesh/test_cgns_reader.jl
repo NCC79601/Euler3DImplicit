@@ -2,20 +2,15 @@ using Test
 using Euler3DImplicit: CGNS_TETRA_4, cell_vertices, cross, dot, n_cells, n_faces, n_nodes,
                        node_coord
 
+isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
+    include(joinpath(@__DIR__, "..", "test_resources.jl"))
+
 @inline function _tet_signed_volume(a, b, c, d)::Float64
     return dot(b - a, cross(c - a, d - a)) / 6.0
 end
 
 @testset "StarCGNSReader (bump_channel_flow)" begin
-    cfg_path = joinpath(
-        @__DIR__,
-        "..",
-        "..",
-        "examples",
-        "bump_channel_flow",
-        "bump_channel_flow_config.yml"
-    )
-    cfg = load_config(cfg_path)
+    cfg = load_config(BUMP_FLOW_CONFIG)
     mesh = read_mesh(cfg)
 
     @test n_nodes(mesh) == 6803

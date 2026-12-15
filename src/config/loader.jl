@@ -40,6 +40,8 @@ function _validate_ptc(ptc::AbstractPTCConfig, ctx::String)
             throw(ConfigError("`$ctx.shrink_on_failure` must be in (0, 1)."))
         ptc.max_growth_factor >= 1.0 ||
             throw(ConfigError("`$ctx.max_growth_factor` must be >= 1."))
+        1.0 <= ptc.min_growth_factor <= ptc.max_growth_factor ||
+            throw(ConfigError("`$ctx.min_growth_factor` must satisfy 1 <= min_growth_factor <= max_growth_factor."))
     end
     return nothing
 end

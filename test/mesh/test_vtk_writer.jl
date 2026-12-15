@@ -1,16 +1,11 @@
 using Test
 using Euler3DImplicit: compute_median_dual, match_periodic_interfaces
 
+isdefined(@__MODULE__, :BUMP_FLOW_CONFIG) ||
+    include(joinpath(@__DIR__, "..", "test_resources.jl"))
+
 @testset "VTK Debug Export" begin
-    cfg_path = joinpath(
-        @__DIR__,
-        "..",
-        "..",
-        "examples",
-        "bump_channel_flow",
-        "bump_channel_flow_config.yml"
-    )
-    cfg = load_config(cfg_path)
+    cfg = load_config(BUMP_FLOW_CONFIG)
     mesh = read_mesh(cfg)
     mappings = match_periodic_interfaces(mesh, cfg)
     topo, geom = compute_median_dual(mesh)
