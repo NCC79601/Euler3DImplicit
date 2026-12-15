@@ -1,3 +1,26 @@
+function _override_output_dir(
+        cfg::SimulationConfig,
+        output_dir::AbstractString
+)::SimulationConfig
+    dir = abspath(output_dir)
+    out = cfg.output
+    new_out = OutputConfig(
+        dir,
+        out.vtk_prefix,
+        out.write_vtk,
+        isempty(out.log_file) ? "" : joinpath(dir, basename(out.log_file)),
+        isempty(out.history_file) ? "" : joinpath(dir, basename(out.history_file)),
+        isempty(out.monitor_file) ? "" : joinpath(dir, basename(out.monitor_file)),
+        out.print_interval,
+        out.monitor_interval,
+        out.header_interval,
+        out.terminal_plot
+    )
+    return SimulationConfig(
+        cfg.metadata, cfg.mesh, cfg.physics, cfg.solver, new_out, cfg.monitors
+    )
+end
+
 """
     solve(
         cfg::SimulationConfig,
@@ -22,33 +45,14 @@ function solve(
         print_stdout::Bool = true,
         output_dir::Union{Nothing, AbstractString} = nothing
 )
-    eff_cfg = if output_dir === nothing
-        cfg
-    else
-        dir = abspath(output_dir)
-        out = cfg.output
-        new_out = OutputConfig(
-            dir,
-            out.vtk_prefix,
-            out.write_vtk,
-            isempty(out.log_file) ? "" : joinpath(dir, basename(out.log_file)),
-            isempty(out.history_file) ? "" : joinpath(dir, basename(out.history_file)),
-            isempty(out.monitor_file) ? "" : joinpath(dir, basename(out.monitor_file)),
-            out.print_interval,
-            out.monitor_interval,
-            out.header_interval,
-            out.terminal_plot
-        )
-        SimulationConfig(
-            cfg.metadata, cfg.mesh, cfg.physics, cfg.solver, new_out, cfg.monitors
-        )
-    end
+    eff_cfg = output_dir === nothing ? cfg : _override_output_dir(cfg, output_dir)
 
     n_ranks = comm == MPI.COMM_NULL ? 1 : MPI.Comm_size(comm)
     if n_ranks > 1
         LinearAlgebra.BLAS.set_num_threads(1)
     end
     logger = SolverLogger(eff_cfg, comm; print_stdout = print_stdout)
+    monitor_mgr = nothing
     try
         if eff_cfg.solver.parallel.processes > 1 && n_ranks == 1
             log_warn!(
@@ -121,6 +125,7 @@ function solve(
             vtk_files = vtk_files
         )
     finally
+        monitor_mgr !== nothing && close_monitors!(monitor_mgr)
         close_logger!(logger)
     end
 end

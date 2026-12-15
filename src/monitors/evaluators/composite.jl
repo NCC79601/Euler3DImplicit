@@ -29,7 +29,7 @@ end
 
 """
     evaluate_monitors(
-        resolved::Vector{Any},
+        resolved::AbstractVector{<:AbstractResolvedMonitor},
         topo_order::Vector{Int},
         U::AbstractMatrix{T},
         disc::SpatialDiscretization{T},
@@ -40,7 +40,7 @@ Evaluate all topologically ordered monitors in `resolved` and return a vector al
 the user's configured monitor order.
 """
 function evaluate_monitors(
-        resolved::Vector{Any},
+        resolved::AbstractVector{<:AbstractResolvedMonitor},
         topo_order::Vector{Int},
         U::AbstractMatrix{T},
         disc::SpatialDiscretization{T},

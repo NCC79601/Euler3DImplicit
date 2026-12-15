@@ -9,12 +9,14 @@
         obj_name::AbstractString,
         dX_dir::Matrix{Float64},
         dα_bc_dir::Vector{Float64},
-        comm::MPI.Comm = MPI.COMM_NULL,
+        comm::MPI.Comm = MPI.COMM_NULL;
+        freeze_limiter::Bool = false,
     ) -> NamedTuple
 
 Compute the exact Forward-AD direct tangent linear total derivative `dJ/dx` along
 coordinate direction `dX_dir` (`3 × n_local`, exchanged from owned nodes) and non-geometric
 BC parameter direction `dα_bc_dir`, for independent verification of discrete adjoint gradients.
+When `freeze_limiter == true`, holds `ws.Ψ` fixed at the converged primal limiter state.
 """
 function verify_adjoint_forward_ad(
         U::Matrix{Float64},
@@ -26,7 +28,8 @@ function verify_adjoint_forward_ad(
         obj_name::AbstractString,
         dX_dir::Matrix{Float64},
         dα_bc_dir::Vector{Float64},
-        comm::MPI.Comm = MPI.COMM_NULL
+        comm::MPI.Comm = MPI.COMM_NULL;
+        freeze_limiter::Bool = false
 )
     obj_pos = 0
     for (k, orig) in enumerate(monitor_mgr.topo_order)
@@ -44,6 +47,10 @@ function verify_adjoint_forward_ad(
     α_bc = copy(bc_pack.values_dim)
     vX = copy(dX_dir)
     halo_exchange!(vX, disc.halo_plan, comm)
+    if freeze_limiter
+        copyto!(diff_ws.act.ws.Ψ, ws.Ψ)
+        halo_exchange!(diff_ws.act.ws.Ψ, disc.halo_plan, comm)
+    end
     _zero_active_buffers!(diff_ws.dact)
 
     dJ_dα_partial = Enzyme.autodiff(
@@ -56,7 +63,8 @@ function verify_adjoint_forward_ad(
         Const(U),
         Const(disc),
         Const(diff_ws.ctx),
-        Const(comm)
+        Const(comm),
+        Const(freeze_limiter)
     )[1]
     dR_dα = diff_ws.dact.R_buf
 
@@ -69,7 +77,7 @@ function verify_adjoint_forward_ad(
     op_fwd = JFNKLinearOperator(
         U, Δτ, disc, ws; prec = ilu, comm = comm,
         order = disc.accuracy_order, include_time_term = false,
-        exchange_halo = true, freeze_limiter = false
+        exchange_halo = true, freeze_limiter = freeze_limiter
     )
     U_dot_owned = zeros(Float64, 5, n_owned)
     lin_cfg = cfg.solver.linear_solver

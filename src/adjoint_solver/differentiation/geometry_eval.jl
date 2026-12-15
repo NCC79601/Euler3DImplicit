@@ -159,18 +159,9 @@ function _clone_zero_active_buffers(act::AdjointActiveBuffers{T})::AdjointActive
         zeros(T, size(act.geom_nd.edge_normals)),
         [zeros(T, size(pn)) for pn in act.geom_nd.patch_normals]
     )
-    dbc = BoundaryPatchData{T}[BoundaryPatchData{T}(
-                                   pd.name, pd.owned_nodes, zeros(T, size(pd.owned_normals)),
-                                   pd.face_v1, pd.face_v2, pd.face_v3,
-                                   zeros(T, size(pd.face_areas))
-                               )
+    dbc = BoundaryPatchData{T}[_clone_patch_data(pd; zero_arrays = true)
                                for pd in act.bc_pdatas]
-    dmon = BoundaryPatchData{T}[BoundaryPatchData{T}(
-                                    pd.name, pd.owned_nodes,
-                                    zeros(T, size(pd.owned_normals)),
-                                    pd.face_v1, pd.face_v2, pd.face_v3,
-                                    zeros(T, size(pd.face_areas))
-                                )
+    dmon = BoundaryPatchData{T}[_clone_patch_data(pd; zero_arrays = true)
                                 for pd in act.mon_pdatas]
     dws = ResidualWorkspace{T}(size(act.ws.W, 2))
     _zero_workspace!(dws)

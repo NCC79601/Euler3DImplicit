@@ -6,7 +6,6 @@ function _should_rebuild_preconditioner(
         ::Float64,
         ::LinearSolveResult,
         ::Int,
-        ::Int,
         ::Bool
 )::Bool
     return true
@@ -19,7 +18,6 @@ function _should_rebuild_preconditioner(
         ::Float64,
         ::Float64,
         prev_lin_res::LinearSolveResult,
-        ::Int,
         ::Int,
         force_rebuild::Bool
 )::Bool
@@ -38,7 +36,6 @@ function _should_rebuild_preconditioner(
         last_build_cfl::Float64,
         prev_lin_res::LinearSolveResult,
         baseline_gmres_iters::Int,
-        ::Int,
         force_rebuild::Bool
 )::Bool
     force_rebuild && return true
@@ -62,7 +59,6 @@ function _should_rebuild_preconditioner(
         ::Float64,
         ::Float64,
         ::LinearSolveResult,
-        ::Int,
         ::Int,
         ::Bool
 )::Bool
