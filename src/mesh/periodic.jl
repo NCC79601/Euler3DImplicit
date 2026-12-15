@@ -190,6 +190,18 @@ function match_translational_periodic(
     )
 end
 
+function _match_periodic_interface(
+        ::RawMesh, iface::AbstractInterfaceConfig; rtol::Float64 = 1.0e-8
+)
+    error("Unsupported interface configuration type $(typeof(iface)).")
+end
+
+function _match_periodic_interface(
+        mesh::RawMesh, iface::TranslationalPeriodicConfig; rtol::Float64 = 1.0e-8
+)::PeriodicMapping
+    return match_translational_periodic(mesh, iface; rtol = rtol)
+end
+
 """
     match_periodic_interfaces(
         mesh::RawMesh,
@@ -197,20 +209,13 @@ end
         rtol::Float64=1e-8,
     ) -> Vector{PeriodicMapping}
 
-Match all translational periodic interfaces configured in `cfg`.
+Match all periodic interfaces configured in `cfg`.
 """
 function match_periodic_interfaces(
         mesh::RawMesh,
         cfg::SimulationConfig;
         rtol::Float64 = 1.0e-8
 )::Vector{PeriodicMapping}
-    mappings = PeriodicMapping[]
-    for iface in cfg.mesh.interfaces
-        if iface isa TranslationalPeriodicConfig
-            push!(mappings, match_translational_periodic(mesh, iface; rtol = rtol))
-        else
-            error("Unsupported interface configuration type $(typeof(iface)).")
-        end
-    end
-    return mappings
+    return PeriodicMapping[_match_periodic_interface(mesh, iface; rtol = rtol)
+                           for iface in cfg.mesh.interfaces]
 end

@@ -21,8 +21,8 @@ end
 config_name(::Type{ILUPreconditionerConfig}) = "ILU"
 
 function from_config(::Type{ILUPreconditionerConfig}, dict::AbstractDict)
-    fillin = parse_int(get(dict, "fillin_level", 0), "preconditioner.fillin_level")
-    overlap = parse_int(get(dict, "RAS_overlap", 0), "preconditioner.RAS_overlap")
+    fillin = optional_int(dict, "fillin_level", 0, "preconditioner.fillin_level")
+    overlap = optional_int(dict, "RAS_overlap", 0, "preconditioner.RAS_overlap")
     return ILUPreconditionerConfig(fillin, overlap)
 end
 
@@ -68,12 +68,18 @@ end
 config_name(::Type{EisenstatWalkerCriterion}) = "eisenstat_walker"
 
 function from_config(::Type{EisenstatWalkerCriterion}, dict::AbstractDict)
-    η_init = parse_float(get(dict, "eta_init", 0.1), "eisenstat_walker.eta_init")
-    η_max = parse_float(get(dict, "eta_max", 0.5), "eisenstat_walker.eta_max")
-    γ_ew = parse_float(get(dict, "gamma", 0.9), "eisenstat_walker.gamma")
-    α_ew = parse_float(get(dict, "alpha", 2.0), "eisenstat_walker.alpha")
-    η_min = parse_float(get(dict, "eta_min", 1.0e-12), "eisenstat_walker.eta_min")
+    η_init = optional_float(dict, "eta_init", 0.1, "eisenstat_walker.eta_init")
+    η_max = optional_float(dict, "eta_max", 0.5, "eisenstat_walker.eta_max")
+    γ_ew = optional_float(dict, "gamma", 0.9, "eisenstat_walker.gamma")
+    α_ew = optional_float(dict, "alpha", 2.0, "eisenstat_walker.alpha")
+    η_min = optional_float(dict, "eta_min", 1.0e-12, "eisenstat_walker.eta_min")
     return EisenstatWalkerCriterion(η_init, η_max, γ_ew, α_ew, η_min)
+end
+
+function validate_component(cc::EisenstatWalkerCriterion, ::AbstractString = "")
+    0.0 < cc.η_min <= cc.η_init <= cc.η_max <= 1.0 ||
+        throw(ConfigError("`eisenstat_walker` must satisfy 0 < eta_min <= eta_init <= eta_max <= 1."))
+    return nothing
 end
 
 """
@@ -125,8 +131,18 @@ function LinearSolverConfig(dict::AbstractDict)
         field = "solver.linear_solver.convergence_criteria.method"
     )
 
-    max_iter = parse_int(
-        get(dict, "max_iterations", 1000), "solver.linear_solver.max_iterations"
+    max_iter = optional_int(
+        dict, "max_iterations", 1000, "solver.linear_solver.max_iterations"
     )
     return LinearSolverConfig(backend, solver, restart, preconditioner, cc, max_iter)
+end
+
+function validate_component(lin::LinearSolverConfig, ::AbstractString = "")
+    lin.max_iterations >= 1 ||
+        throw(ConfigError("Linear solver max_iterations must be >= 1."))
+    validate_component(lin.preconditioner, "solver.linear_solver.preconditioner")
+    validate_component(
+        lin.convergence_criteria, "solver.linear_solver.convergence_criteria"
+    )
+    return nothing
 end

@@ -46,15 +46,34 @@ function from_config(
     dir_method = "normal_to_patch"
     dir_vec = SVector(0.0, 0.0, 0.0)
     if vel_dir isa AbstractDict
-        m = get(vel_dir, "method", nothing)
-        if m !== nothing
-            dir_method = String(m)
-        end
+        dir_method = optional_string(vel_dir, "method", dir_method)
         if haskey(vel_dir, "vector") && vel_dir["vector"] !== nothing
             dir_vec = parse_vec3(vel_dir["vector"], "$ctx.velocity_direction.vector")
         end
     end
     return InletBC(String(name), patch_names, p0, T0, dir_method, dir_vec)
+end
+
+function validate_component(bc::InletBC, ::AbstractString = "")
+    bc.total_pressure > 0.0 ||
+        throw(ConfigError("Inlet `$(bc.name)` total_pressure must be > 0."))
+    bc.total_temperature > 0.0 ||
+        throw(ConfigError("Inlet `$(bc.name)` total_temperature must be > 0."))
+    if !(bc.direction_method in ("normal_to_patch", "vector"))
+        throw(
+            ConfigError(
+            "Inlet `$(bc.name)` direction method \"$(bc.direction_method)\" is unsupported (use \"normal_to_patch\" or \"vector\").",
+        ),
+        )
+    end
+    if bc.direction_method == "vector" && norm(bc.direction_vector) == 0.0
+        throw(
+            ConfigError(
+            "Inlet `$(bc.name)` with `method: vector` requires a non-zero `vector`.",
+        ),
+        )
+    end
+    return nothing
 end
 
 """
@@ -93,6 +112,18 @@ function from_config(
     return SupersonicInletBC(String(name), patch_names, mach, p, T, dir)
 end
 
+function validate_component(bc::SupersonicInletBC, ::AbstractString = "")
+    bc.mach > 0.0 ||
+        throw(ConfigError("SupersonicInlet `$(bc.name)` mach must be > 0."))
+    bc.pressure > 0.0 ||
+        throw(ConfigError("SupersonicInlet `$(bc.name)` pressure must be > 0."))
+    bc.temperature > 0.0 ||
+        throw(ConfigError("SupersonicInlet `$(bc.name)` temperature must be > 0."))
+    norm(bc.direction) > 0.0 ||
+        throw(ConfigError("SupersonicInlet `$(bc.name)` direction must be non-zero."))
+    return nothing
+end
+
 """
     OutletBC <: AbstractBoundaryCondition
 
@@ -123,18 +154,26 @@ function from_config(
         require_key(props, "static_pressure", "$ctx.properties"),
         "$ctx.static_pressure"
     )
-    T_back = if haskey(props, "backflow_temperature") &&
-                props["backflow_temperature"] !== nothing
-        parse_float(props["backflow_temperature"], "$ctx.backflow_temperature")
-    else
-        300.0
-    end
-    pmode = if haskey(props, "pressure_mode") && props["pressure_mode"] !== nothing
-        lowercase(strip(String(props["pressure_mode"])))
-    else
-        "uniform"
-    end
+    T_back = optional_float(
+        props, "backflow_temperature", 300.0, "$ctx.backflow_temperature"
+    )
+    pmode = lowercase(optional_string(props, "pressure_mode", "uniform"))
     return OutletBC(String(name), patch_names, p_static, T_back, pmode)
+end
+
+function validate_component(bc::OutletBC, ::AbstractString = "")
+    bc.static_pressure > 0.0 ||
+        throw(ConfigError("Outlet `$(bc.name)` static_pressure must be > 0."))
+    bc.backflow_temperature > 0.0 ||
+        throw(ConfigError("Outlet `$(bc.name)` backflow_temperature must be > 0."))
+    if !(bc.pressure_mode in ("uniform", "average"))
+        throw(
+            ConfigError(
+            "Outlet `$(bc.name)` pressure_mode must be \"uniform\" or \"average\", got \"$(bc.pressure_mode)\".",
+        ),
+        )
+    end
+    return nothing
 end
 
 """
@@ -191,10 +230,23 @@ function from_config(
         "$ctx.temperature"
     )
     dir = parse_vec3(require_key(props, "direction", "$ctx.properties"), "$ctx.direction")
-    method = if haskey(props, "method") && props["method"] !== nothing
-        lowercase(strip(String(props["method"])))
-    else
-        "riemann"
-    end
+    method = lowercase(optional_string(props, "method", "riemann"))
     return FarfieldBC(String(name), patch_names, mach, p, T, dir, method)
+end
+
+function validate_component(bc::FarfieldBC, ::AbstractString = "")
+    bc.pressure > 0.0 ||
+        throw(ConfigError("Farfield `$(bc.name)` pressure must be > 0."))
+    bc.temperature > 0.0 ||
+        throw(ConfigError("Farfield `$(bc.name)` temperature must be > 0."))
+    norm(bc.direction) > 0.0 ||
+        throw(ConfigError("Farfield `$(bc.name)` direction must be non-zero."))
+    if !(bc.method in ("riemann", "nrbc_1d"))
+        throw(
+            ConfigError(
+            "Farfield `$(bc.name)` method must be \"riemann\" or \"nrbc_1d\", got \"$(bc.method)\".",
+        ),
+        )
+    end
+    return nothing
 end

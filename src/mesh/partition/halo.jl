@@ -5,6 +5,8 @@ Symmetric halo & periodic-ghost communication plan for a single MPI rank.
 Owned DOFs occupy indices `1:n_owned`; cross-rank halo and periodic-ghost nodes
 occupy `n_owned+1:n_local`. The same plan supports forward scatter (`halo_exchange!`)
 and transpose reverse-mode adjoint accumulation (`halo_accumulate!`).
+Fields `pitches`, `local_shift_ids`, and `recv_shift_ids` preserve periodic-pair shift
+metadata for geometry reconstruction and future rotational-periodicity vector transforms.
 """
 struct HaloPlan
     n_owned::Int
@@ -49,6 +51,29 @@ function HaloPlan(
         recv_shift_ids,
         [Float64[] for _ in eachindex(send_ranks)],
         [Float64[] for _ in eachindex(recv_ranks)]
+    )
+end
+
+function Base.show(io::IO, plan::HaloPlan)
+    n_send_nodes = sum(length, plan.send_indices; init = 0)
+    n_recv_nodes = sum(length, plan.recv_indices; init = 0)
+    print(
+        io,
+        "HaloPlan(owned=",
+        plan.n_owned,
+        ", local=",
+        plan.n_local,
+        ", local_periodic=",
+        length(plan.local_src_indices),
+        ", send=",
+        n_send_nodes,
+        " to ",
+        length(plan.send_ranks),
+        " rank(s), recv=",
+        n_recv_nodes,
+        " from ",
+        length(plan.recv_ranks),
+        " rank(s))"
     )
 end
 
@@ -112,6 +137,52 @@ function _map_vertex_for_shift(
     end
 end
 
+function _collect_active_shifts(
+        verts,
+        red::PeriodicReduction,
+        dof_part::Vector{Int},
+        p::Int
+)::Vector{Int}
+    # Check shift_key = 0 (unshifted) and shift_key = -k (periodic mirror of slave side).
+    active_shifts = Int[]
+    for v in verts
+        sh = red.raw_shift_id[v]
+        if dof_part[red.dof_id[v]] == p
+            cand = sh == 0 ? 0 : -sh
+            if !(cand in active_shifts)
+                push!(active_shifts, cand)
+            end
+        end
+    end
+    return active_shifts
+end
+
+function _append_shifted_entity!(
+        types::Vector{UInt8},
+        nodes::Vector{Int},
+        offsets::Vector{Int},
+        etype::UInt8,
+        verts,
+        s_key::Int,
+        mesh::RawMesh,
+        red::PeriodicReduction,
+        key_to_local::Dict{Tuple{Int, Int}, Int},
+        local_dofs::Vector{Int},
+        local_shifts::Vector{Int},
+        local_coords::Vector{SVector{3, Float64}}
+)
+    push!(types, etype)
+    for v in verts
+        dof, node_sh, x = _map_vertex_for_shift(mesh, red, v, s_key)
+        loc = _register_local_node!(
+            key_to_local, local_dofs, local_shifts, local_coords, dof, node_sh, x
+        )
+        push!(nodes, loc)
+    end
+    push!(offsets, length(nodes) + 1)
+    return nothing
+end
+
 function _collect_local_cells_and_patches(
         mesh::RawMesh,
         red::PeriodicReduction,
@@ -129,35 +200,23 @@ function _collect_local_cells_and_patches(
 
     for c in 1:n_cells(mesh)
         cv = cell_vertices(mesh, c)
-        # Check shift_key = 0 (unshifted) and shift_key = -k (periodic mirror of slave side).
-        active_shifts = Int[]
-        for v in cv
-            sh = red.raw_shift_id[v]
-            if dof_part[red.dof_id[v]] == p
-                cand = sh == 0 ? 0 : -sh
-                if !(cand in active_shifts)
-                    push!(active_shifts, cand)
-                end
-            end
-        end
-        for s_key in active_shifts
+        for s_key in _collect_active_shifts(cv, red, dof_part, p)
             (c, s_key) in seen_cells && continue
             push!(seen_cells, (c, s_key))
-            push!(cell_types, mesh.cell_types[c])
-            for v in cv
-                dof, node_sh, x = _map_vertex_for_shift(mesh, red, v, s_key)
-                loc = _register_local_node!(
-                    key_to_local,
-                    local_dofs,
-                    local_shifts,
-                    local_coords,
-                    dof,
-                    node_sh,
-                    x
-                )
-                push!(cell_nodes, loc)
-            end
-            push!(cell_offsets, length(cell_nodes) + 1)
+            _append_shifted_entity!(
+                cell_types,
+                cell_nodes,
+                cell_offsets,
+                mesh.cell_types[c],
+                cv,
+                s_key,
+                mesh,
+                red,
+                key_to_local,
+                local_dofs,
+                local_shifts,
+                local_coords
+            )
         end
     end
 
@@ -169,32 +228,21 @@ function _collect_local_cells_and_patches(
         foffsets = Int[1]
         for f in 1:n_faces(patch)
             fv = patch_face_vertices(patch, f)
-            active_shifts = Int[]
-            for v in fv
-                sh = red.raw_shift_id[v]
-                if dof_part[red.dof_id[v]] == p
-                    cand = sh == 0 ? 0 : -sh
-                    if !(cand in active_shifts)
-                        push!(active_shifts, cand)
-                    end
-                end
-            end
-            for s_key in active_shifts
-                push!(ftypes, patch.face_types[f])
-                for v in fv
-                    dof, node_sh, x = _map_vertex_for_shift(mesh, red, v, s_key)
-                    loc = _register_local_node!(
-                        key_to_local,
-                        local_dofs,
-                        local_shifts,
-                        local_coords,
-                        dof,
-                        node_sh,
-                        x
-                    )
-                    push!(fnodes, loc)
-                end
-                push!(foffsets, length(fnodes) + 1)
+            for s_key in _collect_active_shifts(fv, red, dof_part, p)
+                _append_shifted_entity!(
+                    ftypes,
+                    fnodes,
+                    foffsets,
+                    patch.face_types[f],
+                    fv,
+                    s_key,
+                    mesh,
+                    red,
+                    key_to_local,
+                    local_dofs,
+                    local_shifts,
+                    local_coords
+                )
             end
         end
         if !isempty(ftypes)

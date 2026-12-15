@@ -204,6 +204,9 @@ function compute_gradients!(
         W::AbstractMatrix{T},
         ops::WLSQOperators{T}
 ) where {T}
+    # Manually unrolled across the 5 primitive components so each neighbor index and
+    # geometric weight triplet (cx, cy, cz) is loaded once per edge instead of 5×
+    # (1.88× faster primal and 15% faster Enzyme Forward-AD than an outer `for q in 1:5` loop).
     @inbounds for i in 1:(ops.n_owned)
         w1i = W[1, i]
         w2i = W[2, i]

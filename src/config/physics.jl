@@ -21,9 +21,15 @@ end
 config_name(::Type{IdealAir}) = "air_ideal"
 
 function from_config(::Type{IdealAir}, dict::AbstractDict)
-    γ = haskey(dict, "gamma") ? parse_float(dict["gamma"], "fluid.gamma") : 1.4
-    R = haskey(dict, "R") ? parse_float(dict["R"], "fluid.R") : 287.058
+    γ = optional_float(dict, "gamma", 1.4, "fluid.gamma")
+    R = optional_float(dict, "R", 287.058, "fluid.R")
     return IdealAir(γ, R)
+end
+
+function validate_component(fluid::IdealAir, ::AbstractString = "")
+    fluid.γ > 1.0 || throw(ConfigError("Ideal gas γ must be > 1."))
+    fluid.R > 0.0 || throw(ConfigError("Gas constant R must be > 0."))
+    return nothing
 end
 
 """
@@ -51,6 +57,26 @@ end
 
 ReferenceStateConfig() = ReferenceStateConfig("auto", nothing, nothing, nothing)
 
+function validate_component(ref::ReferenceStateConfig, ::AbstractString = "")
+    if !(ref.method in ("auto", "manual"))
+        throw(
+            ConfigError(
+            "`physics.reference_state.method` must be \"auto\" or \"manual\", got \"$(ref.method)\".",
+        ),
+        )
+    end
+    if ref.method == "manual"
+        (ref.pressure !== nothing && ref.pressure > 0.0) ||
+            throw(ConfigError("Manual reference_state requires positive `pressure`."))
+        (ref.temperature !== nothing && ref.temperature > 0.0) ||
+            throw(ConfigError("Manual reference_state requires positive `temperature`."))
+    end
+    if ref.length !== nothing && ref.length <= 0.0
+        throw(ConfigError("`physics.reference_state.length` must be > 0."))
+    end
+    return nothing
+end
+
 """
     WLSQGradientConfig <: AbstractGradientConfig
 
@@ -65,12 +91,17 @@ end
 config_name(::Type{WLSQGradientConfig}) = "wlsq"
 
 function from_config(::Type{WLSQGradientConfig}, dict::AbstractDict)
-    weighted = Bool(get(dict, "weighted", true))
+    weighted = optional_bool(dict, "weighted", true, "physics.gradient.weighted")
     default_p = weighted ? 1.0 : 0.0
-    p = haskey(dict, "weight_power") && dict["weight_power"] !== nothing ?
-        parse_float(dict["weight_power"], "physics.gradient.weight_power") : default_p
-    solver = lowercase(strip(String(get(dict, "solver", "qr"))))
+    p = optional_float(dict, "weight_power", default_p, "physics.gradient.weight_power")
+    solver = lowercase(optional_string(dict, "solver", "qr"))
     return WLSQGradientConfig(weighted, p, solver)
+end
+
+function validate_component(grad::WLSQGradientConfig, ::AbstractString = "")
+    grad.weight_power >= 0.0 ||
+        throw(ConfigError("`physics.gradient.weight_power` must be >= 0."))
+    return nothing
 end
 
 """
@@ -96,10 +127,8 @@ end
 config_name(::Type{NishikawaR3Limiter}) = "Nishikawa_R3"
 
 function from_config(::Type{NishikawaR3Limiter}, dict::AbstractDict)
-    K = haskey(dict, "K") && dict["K"] !== nothing ? parse_float(dict["K"], "limiter.K") :
-        1.0
-    ϵ_floor = haskey(dict, "epsilon_floor") && dict["epsilon_floor"] !== nothing ?
-              parse_float(dict["epsilon_floor"], "limiter.epsilon_floor") : 1.0e-30
+    K = optional_float(dict, "K", 1.0, "limiter.K")
+    ϵ_floor = optional_float(dict, "epsilon_floor", 1.0e-30, "limiter.epsilon_floor")
     return NishikawaR3Limiter(K, ϵ_floor)
 end
 
@@ -116,10 +145,8 @@ end
 config_name(::Type{VenkatakrishnanLimiter}) = "Venkatakrishnan"
 
 function from_config(::Type{VenkatakrishnanLimiter}, dict::AbstractDict)
-    K = haskey(dict, "K") && dict["K"] !== nothing ? parse_float(dict["K"], "limiter.K") :
-        1.0
-    ϵ_floor = haskey(dict, "epsilon_floor") && dict["epsilon_floor"] !== nothing ?
-              parse_float(dict["epsilon_floor"], "limiter.epsilon_floor") : 1.0e-30
+    K = optional_float(dict, "K", 1.0, "limiter.K")
+    ϵ_floor = optional_float(dict, "epsilon_floor", 1.0e-30, "limiter.epsilon_floor")
     return VenkatakrishnanLimiter(K, ϵ_floor)
 end
 
@@ -162,6 +189,13 @@ function from_config(::Type{UniformIC}, dict::AbstractDict)
         "initial_conditions.temperature"
     )
     return UniformIC(vel, p, T)
+end
+
+function validate_component(ic::UniformIC, ::AbstractString = "")
+    ic.pressure > 0.0 || throw(ConfigError("Initial condition pressure must be > 0."))
+    ic.temperature > 0.0 ||
+        throw(ConfigError("Initial condition temperature must be > 0."))
+    return nothing
 end
 
 """
@@ -283,4 +317,24 @@ function PhysicsConfig(dict::AbstractDict)
     )
 
     return PhysicsConfig(equation, fluid, ref_cfg, order, gradient, flux, limiter, bcs, ic)
+end
+
+function validate_component(phys::PhysicsConfig, ::AbstractString = "")
+    if !(phys.accuracy_order in (1, 2))
+        throw(
+            ConfigError(
+            "`physics.accuracy_order` must be 1 or 2, got $(phys.accuracy_order).",
+        ),
+        )
+    end
+    validate_component(phys.fluid, "physics.fluid")
+    validate_component(phys.reference_state, "physics.reference_state")
+    validate_component(phys.gradient, "physics.gradient")
+    validate_component(phys.flux, "physics.flux")
+    validate_component(phys.limiter, "physics.limiter")
+    for bc in phys.boundary_conditions
+        validate_component(bc, "physics.boundary_conditions")
+    end
+    validate_component(phys.initial_conditions, "physics.initial_conditions")
+    return nothing
 end

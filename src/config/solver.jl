@@ -8,7 +8,13 @@ struct ParallelConfig
 end
 
 function ParallelConfig(dict::AbstractDict)
-    ParallelConfig(parse_int(get(dict, "processes", 1), "solver.parallel.processes"))
+    ParallelConfig(optional_int(dict, "processes", 1, "solver.parallel.processes"))
+end
+
+function validate_component(par::ParallelConfig, ::AbstractString = "")
+    par.processes >= 1 ||
+        throw(ConfigError("`solver.parallel.processes` must be >= 1."))
+    return nothing
 end
 
 """
@@ -46,6 +52,14 @@ function SolverConfig(dict::AbstractDict)
     return SolverConfig(par, lin, nonlin, adj)
 end
 
+function validate_component(sol::SolverConfig, ::AbstractString = "")
+    validate_component(sol.parallel, "solver.parallel")
+    validate_component(sol.linear_solver, "solver.linear_solver")
+    validate_component(sol.nonlinear_solver, "solver.nonlinear_solver")
+    validate_component(sol.adjoint, "solver.adjoint")
+    return nothing
+end
+
 """
     SimulationConfig
 
@@ -64,22 +78,33 @@ function SimulationConfig(
         metadata::MetadataConfig,
         mesh::MeshConfig,
         physics::PhysicsConfig,
-        solver::SolverConfig
-)
-    return SimulationConfig(
-        metadata, mesh, physics, solver, OutputConfig(), AbstractMonitorConfig[]
-    )
-end
-
-function SimulationConfig(
-        metadata::MetadataConfig,
-        mesh::MeshConfig,
-        physics::PhysicsConfig,
         solver::SolverConfig,
-        output::OutputConfig
+        output::OutputConfig = OutputConfig()
 )
     return SimulationConfig(
         metadata, mesh, physics, solver, output, AbstractMonitorConfig[]
+    )
+end
+
+function Base.show(io::IO, cfg::SimulationConfig)
+    phys = cfg.physics
+    print(
+        io,
+        "SimulationConfig(\"",
+        cfg.metadata.name,
+        "\", order=",
+        phys.accuracy_order,
+        ", flux=",
+        config_name(typeof(phys.flux)),
+        ", limiter=",
+        config_name(typeof(phys.limiter)),
+        ", bcs=",
+        length(phys.boundary_conditions),
+        ", monitors=",
+        length(cfg.monitors),
+        ", ranks=",
+        cfg.solver.parallel.processes,
+        ")"
     )
 end
 

@@ -22,6 +22,27 @@ struct DistributedMesh{T <: AbstractFloat}
     halo_plan::HaloPlan
 end
 
+function Base.show(io::IO, dmesh::DistributedMesh{T}) where {T}
+    print(
+        io,
+        "DistributedMesh{",
+        T,
+        "}(rank=",
+        dmesh.rank,
+        "/",
+        dmesh.n_ranks,
+        ", owned=",
+        dmesh.n_owned,
+        ", local=",
+        dmesh.n_local,
+        ", global_dofs=",
+        dmesh.n_global_dofs,
+        ", active_edges=",
+        dmesh.n_active_edges,
+        ")"
+    )
+end
+
 function _reorder_active_edges_first(
         topo::DualTopology,
         geom::DualGeometry{T},

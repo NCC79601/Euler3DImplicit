@@ -179,33 +179,47 @@ end
 end
 
 function _initialize_flow!(
+        ::AbstractMatrix{Float64},
+        ic::AbstractInitialCondition,
+        ::ReferenceScales,
+        ::GasProperties
+)
+    error("Initial condition type $(typeof(ic)) is not implemented yet.")
+end
+
+function _initialize_flow!(
+        U::AbstractMatrix{Float64},
+        ic::UniformIC,
+        ref::ReferenceScales,
+        gas_nd::GasProperties
+)
+    ρ_dim = ic.pressure / (ref.R_dim * ic.temperature)
+    W_dim = SVector{5, Float64}(
+        ρ_dim,
+        ic.velocity[1],
+        ic.velocity[2],
+        ic.velocity[3],
+        ic.pressure
+    )
+    W_nd = nondim_primitive(W_dim, ref)
+    U_nd = primitive_to_conservative(W_nd, gas_nd)
+    @inbounds for i in axes(U, 2)
+        U[1, i] = U_nd[1]
+        U[2, i] = U_nd[2]
+        U[3, i] = U_nd[3]
+        U[4, i] = U_nd[4]
+        U[5, i] = U_nd[5]
+    end
+    return U
+end
+
+function _initialize_flow!(
         U::AbstractMatrix{Float64},
         cfg::SimulationConfig,
         ref::ReferenceScales,
         gas_nd::GasProperties
 )
-    ic = cfg.physics.initial_conditions
-    if ic isa UniformIC
-        ρ_dim = ic.pressure / (ref.R_dim * ic.temperature)
-        W_dim = SVector{5, Float64}(
-            ρ_dim,
-            ic.velocity[1],
-            ic.velocity[2],
-            ic.velocity[3],
-            ic.pressure
-        )
-        W_nd = nondim_primitive(W_dim, ref)
-        U_nd = primitive_to_conservative(W_nd, gas_nd)
-        @inbounds for i in axes(U, 2)
-            U[1, i] = U_nd[1]
-            U[2, i] = U_nd[2]
-            U[3, i] = U_nd[3]
-            U[4, i] = U_nd[4]
-            U[5, i] = U_nd[5]
-        end
-        return U
-    end
-    error("Initial condition type $(typeof(ic)) is not implemented yet.")
+    return _initialize_flow!(U, cfg.physics.initial_conditions, ref, gas_nd)
 end
 
 @inline function _derived_thermodynamics(W_dim::SVector{5, Float64}, ref::ReferenceScales)
