@@ -5,6 +5,7 @@ Manifest.toml
 .DS_Store
 
 agents/
+agents
 AGENTS.md
 
 notebooks/
